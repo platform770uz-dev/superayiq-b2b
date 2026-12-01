@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<!-- Content-Security-Policy: only this site, the Telegram SDK, Leaflet (unpkg, cdnjs fallback; with SRI), OSM tiles and the
+     b2b-bot function. Inline styles are needed (style attributes); no inline script. Check inside Telegram after each change. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org https://unpkg.com https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://cdnjs.cloudflare.com; img-src 'self' data: https://tile.openstreetmap.org https://unpkg.com https://cdnjs.cloudflare.com; connect-src https://uzivivmrixstxjvzkksz.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>SUPER AYIQ B2B</title>
+<!-- The work panel of the SUPER AYIQ B2B driver-managers: the Mini App of the b2b-bot Telegram bot.
+     API: docs/API.md (Supabase function b2b-bot). Local preview on made-up data: ?mock, ?mock=owner, ?mock=empty. -->
+<link rel="icon" type="image/png" href="brand/favicon.png">
+<link rel="apple-touch-icon" href="brand/favicon.png">
+<link rel="stylesheet" href="styles.css?v=2">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+<div class="offline" id="offline" role="status" hidden></div>
+<main class="app" id="app">
+  <div class="boot" id="boot"><div class="spin"></div><span id="bootText">Ish paneli ochilmoqda…</span></div>
+  <section class="view" id="v-biz"></section>
+  <section class="view" id="v-map"></section>
+  <section class="view" id="v-meet"></section>
+  <section class="view" id="v-deals"></section>
+  <section class="view" id="v-prof"></section>
+</main>
+<nav class="tabs" id="tabs" hidden><div id="tabRow"></div></nav>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="i18n.js?v=2"></script>
+<script src="app.js?v=2"></script>
+</body>
+</html>
