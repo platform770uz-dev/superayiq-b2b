@@ -1,5 +1,5 @@
 /* SUPER AYIQ B2B — local preview without Telegram: obviously made-up demo data ("Namuna …", "Misol …",
-   phones +998 90 000 00 01 …, example.com links) and an in-memory implementation of the SAME API actions as the
+   phones +998 90 000 00 01 …, example.com links, bloggers @namuna_bloger / @misol_blog / @sinov_vlog) and an in-memory implementation of the SAME API actions as the
    b2b-bot function (docs/API.md §7), with its validation, visibility rules, status side effects and error codes.
    Loaded only with ?mock (manager), ?mock=owner, ?mock=empty (and ?mock=pending|none|blocked for the boot screens). */
 (function (root) {
@@ -219,6 +219,8 @@
       ['Namuna Eski Kafe', 'kafe', D[0], 1.4, -0.2, 300, 'registry_date', 1, 0, 'yopiq', 0, 'exact', 0, 'medium', 'registry', null, []],
       // an announced opening (fresh_at 6 days ahead: reason opening_soon, no 🔥) with the pipelines' extra signal codes
       ["Misol O'yin Markazi", 'bolalar', D[0], 0.5, -0.3, -6, 'opening_post', 1, 1, 'yangi', 0, 'exact', 0, 'medium', 'web', 'Namuna savdo markazi yonida', ['coming_soon', 'opening_ceremony', 'has_phone']],
+      // first found through a blogger's ad (source instagram, no opening date known; ads below)
+      ['Misol Shokolad Uyi', 'shirinlik', D[0], -0.6, 1.2, null, 'unknown', 1, 1, 'yangi', 0, 'street', 0, 'medium', 'instagram', 'Namuna savdo markazi, 1-qavat', []],
     ];
     // raw OSM tags and hours as the OSM pipeline writes them (the app must not show them raw)
     const OSM_TAG = { kafe: 'amenity=fast_food', bolalar: 'shop=toys', elektronika: 'shop=mobile_phone', sport: 'leisure=fitness_centre', dorixona: 'amenity=pharmacy', qurilish: 'shop=doityourself', mehmonxona: 'tourism=hotel', xizmat: 'shop=florist' };
@@ -239,13 +241,35 @@
         status: r[9], assigned_to: r[10] || null, assigned_at: r[10] ? iso(now - (4 + (n % 3)) * DAY) : null,
         added_by: r[14] === 'manual' ? 1001 : null, notes: null, last_activity_at: null,
         created_at: iso(now - (r[14] === 'manual' ? 3 : 20) * DAY), updated_at: iso(now - 2 * DAY),
+        ad_last_at: null, ads: [],
       };
+      if (r[14] === 'instagram') { b.source_ref = `ig:${b.instagram}`; b.source_url = `https://example.com/instagram/${b.instagram}/`; }
       if (r[14] === 'manual') { b.score = 20 + (r[5] <= 30 ? 35 : 25); b.score_reasons = [r[5] <= 7 ? 'fresh_7d' : 'fresh_30d', 'manual_added']; }
       else Object.assign(b, mockScore(b, today));
       db.biz.push(b);
     });
     db.seq.biz = 100 + rows.length;
     const byName = (s) => db.biz.find((b) => b.name === s);
+
+    // blogger ads as the import writes them (API §13.2): made-up bloggers, example.com links; newest first, ad_last_at =
+    // the newest date, the code blogger_ad added to signals and score_reasons (the score itself is not changed)
+    const BLOGGERS = { namuna_bloger: ['Namuna Bloger', 12500], misol_blog: ['Misol Blog', 48300], sinov_vlog: [null, null] };
+    let adN = 0;
+    const ad = (blogger, ago, kind) => ({
+      blogger, blogger_name: BLOGGERS[blogger][0], followers: BLOGGERS[blogger][1],
+      url: `https://example.com/instagram/p/${blogger}-${++adN}/`, date: dkey(now - ago * DAY), kind,
+    });
+    const withAds = (b, list) => {
+      b.ads = list.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : 0));
+      b.ad_last_at = b.ads[0].date;
+      b.signals = b.signals.concat('blogger_ad');
+      b.score_reasons = b.score_reasons.concat('blogger_ad');
+    };
+    withAds(byName('Misol Shokolad Uyi'), [ad('namuna_bloger', 1, 'collab')]);
+    withAds(byName('Namuna Kafe'), [ad('namuna_bloger', 3, 'paid_partnership'), ad('misol_blog', 12, 'mention'), ad('sinov_vlog', 26, 'tag')]);
+    withAds(byName("Namuna Bolalar Bog'chasi"), [ad('misol_blog', 6, 'tag'), ad('namuna_bloger', 45, 'paid_partnership')]);
+    // older than 30 days: no badge, not in the 📣 filter, but the sheet still lists it
+    withAds(byName('Namuna Fitnes Klub'), [ad('misol_blog', 45, 'mention')]);
     let aid = 1000;
     const act = (b, mid, kind, ago, extra) => {
       const row = Object.assign({ id: ++aid, business_id: b.id, manager_id: mid, kind, outcome: null, text: null, lat: null, lon: null, meta: {}, created_at: iso(now - ago) }, extra || {});
@@ -426,17 +450,24 @@
       if (!sts.length) sts = STATUSES.filter((s) => s !== 'yopiq');
       const fresh = b.fresh_days == null ? null : int(b.fresh_days, 'fresh_days', 1, 3650, null);
       const since = fresh ? dkey(dstart(today()) - fresh * DAY) : null;
+      // blogger ads: ad_days 1–365, advertised:true = 30, ad_days wins (API §7.4)
+      const adDays = b.ad_days != null ? int(b.ad_days, 'ad_days', 1, 365, null) : bool(b.advertised) ? 30 : null;
+      const adSince = adDays ? dkey(dstart(today()) - adDays * DAY) : null;
       const mine = bool(b.mine), free = bool(b.free), hasPhone = bool(b.has_phone);
       const asg = isOwner && b.assigned_to != null ? Number(b.assigned_to) : null;
       return db.biz.filter((x) => visBiz(x)
         && (!qq || [x.name, x.address, x.landmark, x.subcategory, x.instagram, x.telegram].some((s) => s && normName(s).includes(qq)) || (qd.length >= 3 && [x.phone, x.phone2].some((p) => p && p.replace(/\D/g, '').includes(qd))))
         && (!cats.length || cats.includes(x.category)) && (!dists.length || dists.includes(x.district)) && sts.includes(x.status)
-        && (!since || (x.fresh_at && x.fresh_at >= since)) && (!mine || x.assigned_to === viewer) && (!free || x.assigned_to == null)
+        && (!since || (x.fresh_at && x.fresh_at >= since)) && (!adSince || (x.ad_last_at && x.ad_last_at >= adSince))
+        && (!mine || x.assigned_to === viewer) && (!free || x.assigned_to == null)
         && (asg == null || x.assigned_to === asg) && (!hasPhone || x.phone));
     }
     const desc = (a, b) => (a === b ? 0 : a == null ? 1 : b == null ? -1 : a < b ? 1 : -1);
+    // priority (API §7.4): status group, then advertised by a blogger within 30 days (newest ad first), then score
+    const adGroup = (x) => (x.ad_last_at && x.ad_last_at >= dkey(dstart(today()) - 30 * DAY) ? 0 : 1);
     const SORTS = {
-      priority: (a, b) => (DONE.includes(a.status) - DONE.includes(b.status)) || (b.score - a.score) || desc(a.fresh_at, b.fresh_at) || (b.id - a.id),
+      priority: (a, b) => (DONE.includes(a.status) - DONE.includes(b.status)) || (adGroup(a) - adGroup(b))
+        || (adGroup(a) === 0 ? desc(a.ad_last_at, b.ad_last_at) : 0) || (b.score - a.score) || desc(a.fresh_at, b.fresh_at) || (b.id - a.id),
       fresh: (a, b) => desc(a.fresh_at, b.fresh_at) || (b.score - a.score) || (b.id - a.id),
       near: (a, b) => ((a.distance_m == null) - (b.distance_m == null)) || ((a.distance_m || 0) - (b.distance_m || 0)) || (b.score - a.score) || (b.id - a.id),
       recent_activity: (a, b) => desc(a.last_activity_at, b.last_activity_at) || (b.score - a.score) || (b.id - a.id),
@@ -520,13 +551,14 @@
         if (sort === 'near' && !c) fail(400, 'need_location');
         const limit = clampInt(b.limit, 1, 100, 30), offset = clampInt(b.offset, 0, 10000, 0);
         const rows = filterBiz(b).map((x) => bizOut(x, c && c.lat, c && c.lon)).sort(SORTS[sort]);
-        return { items: rows.slice(offset, offset + limit), total: rows.length, limit, offset };
+        // list items carry only the newest 2 ads (the business action returns all)
+        return { items: rows.slice(offset, offset + limit).map((x) => Object.assign(x, { ads: x.ads.slice(0, 2) })), total: rows.length, limit, offset };
       },
       map_points(b) {
         const limit = clampInt(b.limit, 1, 3000, 2000);
         const rows = filterBiz(b).filter((x) => x.lat != null).sort(SORTS.priority);
         return {
-          points: rows.slice(0, limit).map((x) => ({ id: x.id, lat: x.lat, lon: x.lon, name: x.name, category: x.category, score: x.score, status: x.status, assigned: x.assigned_to == null ? 'free' : x.assigned_to === viewer ? 'me' : 'other', approx: x.geo_precision !== 'exact', phone: x.phone || null })),
+          points: rows.slice(0, limit).map((x) => ({ id: x.id, lat: x.lat, lon: x.lon, name: x.name, category: x.category, score: x.score, status: x.status, assigned: x.assigned_to == null ? 'free' : x.assigned_to === viewer ? 'me' : 'other', approx: x.geo_precision !== 'exact', phone: x.phone || null, ad_last_at: x.ad_last_at || null })),
           total: rows.length, capped: rows.length > limit,
         };
       },
@@ -568,6 +600,7 @@
           fresh_basis: isNew ? 'manual' : 'unknown', signals: isNew ? ['new_opening'] : [], is_chain: false, score: 20, score_reasons: ['manual_added'],
           confidence: 'high', evidence: null, status: 'yangi', assigned_to: null, assigned_at: null, added_by: viewer,
           notes: txt(b.notes, 'notes', 2000), last_activity_at: null, created_at: iso(now()), updated_at: iso(now()),
+          ad_last_at: null, ads: [],
         };
         if (isNew) {
           const age = Math.round((dstart(today()) - dstart(row.fresh_at)) / DAY);

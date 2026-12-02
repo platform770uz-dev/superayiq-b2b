@@ -95,6 +95,7 @@
     search_ph: ['Nomi, mo‘ljal, telefon…', 'Название, ориентир, телефон…'],
     search_clear: ['Qidiruvni tozalash', 'Очистить поиск'],
     chip_fresh: ['Yangi ochilganlar', 'Недавно открытые'],
+    chip_ads: ['Reklama berganlar', 'Рекламировались'],
     chip_mine: ['Menikilar', 'Мои'],
     chip_phone: ['Telefoni bor', 'Есть телефон'],
     filters: ['Filtr', 'Фильтр'],
@@ -138,6 +139,17 @@
     loc_title: ['Joylashuv', 'Местоположение'],
     loc_notice: ['Oxirgi joylashuvingiz saqlanadi: rahbar ko‘radi, ertalabki xabarda ishlatiladi.', 'Ваше последнее местоположение сохраняется: его видит руководитель, оно используется в утренней сводке.'],
     loc_notice_s: ['Faqat o‘zingiz bosganingizda yuboriladi: «Eng yaqin», «Men qayerdaman», joylashuvli tashrif, biznes qo‘shishda «Joylashuvimni olish».', 'Отправляется только по вашему действию: «Ближайшие», «Где я», визит с местом, «Взять моё местоположение» при добавлении бизнеса.'],
+    sort_ads_hint: ['Eng istiqbolli: avval so‘nggi 30 kunda blogerda reklama berganlar, keyin ball bo‘yicha.', 'Самые перспективные: сначала те, кто рекламировался у блогеров за последние 30 дней, затем по баллу.'],
+
+    // ---- blogger ads (Instagram) ----
+    ad_badge: ['Blogerda reklama', 'Реклама у блогера'],
+    ad_title: ['Blogerlardagi reklama', 'Реклама у блогеров'],
+    ad_open: ['Postni ochish', 'Открыть пост'],
+    ad_src: ['Instagramdagi ochiq postlar asosida.', 'По открытым постам в Instagram.'],
+    ad_blogger: ['Bloger', 'Блогер'],
+    fol_n: ['{n} obunachi', '{n} {c|подписчик|подписчика|подписчиков}'],
+    fol_k: ['{n} ming obunachi', '{n} тыс. подписчиков'],
+    fol_m: ['{n} mln obunachi', '{n} млн подписчиков'],
 
     // ---- filters ----
     f_title: ['Filtrlar', 'Фильтры'],
@@ -153,6 +165,7 @@
     f_category: ['Soha', 'Сфера'],
     f_district: ['Tuman / shahar', 'Район / город'],
     f_phone: ['Faqat telefoni borlar', 'Только с телефоном'],
+    f_ads: ['Blogerda reklama berganlar (30 kun)', 'Рекламировались у блогеров (30 дней)'],
     f_reset: ['Tozalash', 'Сбросить'],
     f_apply: ['Ko‘rsatish', 'Показать'],
 
@@ -553,6 +566,7 @@
       manual_added: ['Menejer qo‘shgan', 'Добавил менеджер'],
       opening_soon: ['Tez orada ochiladi', 'Скоро откроется'],
       season_peak: ['Hozir bu sohaning mavsumi', 'Сейчас сезон для этой сферы'],
+      blogger_ad: ['Blogerda reklama bergan', 'Рекламировался у блогеров'],
     },
     // business signals (API §5.1); a code missing here falls back to the reason labels, else it is not shown
     signal: {
@@ -562,6 +576,12 @@
       hiring: ['Xodim qidirmoqda', 'Ищет сотрудников'],
       opening_ceremony: ['Ochilish marosimi', 'Церемония открытия'],
       coming_soon: ['Tez orada ochiladi', 'Скоро откроется'],
+      blogger_ad: ['Blogerda reklama bergan', 'Рекламировался у блогеров'],
+    },
+    // kind of a blogger ad (Business ads[].kind)
+    adkind: {
+      paid_partnership: ['Hamkorlik (to‘langan)', 'Платное партнёрство'], tag: ['Belgilangan', 'Отмечен'],
+      mention: ['Eslatilgan', 'Упомянут'], collab: ['Birgalikdagi post', 'Совместный пост'],
     },
     sort: {
       priority: ['Eng istiqbolli', 'Самые перспективные'], fresh: ['Eng yangi', 'Самые новые'],
@@ -570,6 +590,7 @@
     source: {
       osm: ['OpenStreetMap', 'OpenStreetMap'], web: ['Internet', 'Интернет'], registry: ['Reyestr', 'Реестр'],
       jobs: ['Vakansiya e’loni', 'Вакансия'], manual: ['Menejer qo‘shgan', 'Добавил менеджер'],
+      instagram: ['Instagram (bloger reklamasi)', 'Instagram (реклама у блогера)'],
     },
     basis: {
       opening_post: ['ochilish e’loni', 'пост об открытии'], registry_date: ['reyestr sanasi', 'дата в реестре'],
@@ -607,6 +628,7 @@
       digest: ['Xabarlar', 'Рассылки'], 'digest.morning': ['Ertalabki vaqt', 'Утреннее время'], 'digest.evening': ['Kechki vaqt', 'Вечернее время'],
       'digest.days': ['Kunlar', 'Дни'], packages: ['Paketlar', 'Пакеты'], center: ['Markaz', 'Центр'], lang: ['Til', 'Язык'],
       q: ['Qidiruv', 'Поиск'], sort: ['Saralash', 'Сортировка'], fresh_days: ['Qachon ochilgan', 'Когда открылся'], date: ['Sana', 'Дата'],
+      ad_days: ['Reklama davri', 'Период рекламы'], advertised: ['Reklama berganlar', 'Рекламировались'],
       range: ['Davr', 'Период'], id: ['ID', 'ID'], tg_id: ['ID', 'ID'], limit: ['Limit', 'Лимит'], offset: ['Sahifa', 'Страница'],
     },
   };
@@ -614,6 +636,11 @@
   const MONTHS = {
     uz: ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'],
     ru: ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'],
+  };
+  // short forms for the blogger-ad badge: "25-noy" / "25 ноя"
+  const MONTHS_SHORT = {
+    uz: ['yan', 'fev', 'mar', 'apr', 'may', 'iyun', 'iyul', 'avg', 'sen', 'okt', 'noy', 'dek'],
+    ru: ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'],
   };
   const WEEKDAYS = { // Sunday first (Date.getUTCDay)
     uz: ['Yakshanba', 'Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba'],
@@ -631,5 +658,5 @@
   // Season months per category (data/scoring.json "season"): the app hides the season_peak reason outside them.
   const SEASON = { bolalar: [6, 8, 9, 12], talim: [1, 6, 8, 9], shirinlik: [3, 9, 12], kafe: [3, 12], sport: [1, 5, 9], kiyim: [3, 8, 12], gozallik: [3, 9, 12], toy: [8, 9, 10, 12], tibbiyot: [8], mebel: [9, 10], elektronika: [8, 12] };
 
-  root.B2B_I18N = { T, CAT, DISTRICT, ENUM, MONTHS, WEEKDAYS, WD_SHORT, TIPS, SEASON };
+  root.B2B_I18N = { T, CAT, DISTRICT, ENUM, MONTHS, MONTHS_SHORT, WEEKDAYS, WD_SHORT, TIPS, SEASON };
 })(window);

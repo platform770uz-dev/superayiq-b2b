@@ -110,6 +110,14 @@ svg.ic{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;str
 .bc-act{display:flex;gap:8px;align-items:center;margin-top:2px}
 .bc-act .btn{flex:1}
 .bc-act .owner{font-size:12px;color:var(--muted);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* blogger ad: a coral strip under the title (a 44 px tap target that opens the post); the username shrinks first */
+.adb{display:flex;align-items:center;gap:4px;width:100%;min-width:0;min-height:44px;padding:6px 10px;border:0;border-radius:12px;background:var(--coral-s);color:var(--coral-t);font-size:12.5px;font-weight:600;line-height:1.25;text-align:left}
+.adb .lb,.adb .d{flex:none;white-space:nowrap}
+.adb .u{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.adb svg{margin-left:auto;opacity:.8}
+.adb:active{filter:brightness(.96)}
+.adbox .it .t small+small{margin-top:1px}
+.adgo{color:var(--coral-t);flex:none;display:flex}
 
 /* ---------- tags / status chips ---------- */
 .tag{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:2px 8px;border-radius:8px;background:var(--soft);color:var(--ink2);white-space:nowrap;font-weight:500;line-height:1.5}
@@ -344,5 +352,6 @@ select.in{appearance:none;-webkit-appearance:none;background-image:linear-gradie
   .stick,.chips,.stagebar{margin-left:-12px;margin-right:-12px;padding-left:12px;padding-right:12px}
   .kv span{width:90px}
   .catgrid button{font-size:11px}
+  .adb svg{display:none} /* room for the blogger's name; the strip itself still opens the post */
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

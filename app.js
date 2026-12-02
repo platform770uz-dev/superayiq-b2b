@@ -11,7 +11,7 @@
   const MOCK = Q.has('mock');
   const MOCK_AS = (Q.get('mock') || '').toLowerCase();
   const SCREEN = Q.get('screen') || '';
-  const VERSION = '1.1.0';
+  const VERSION = '1.2.0';
   const API = 'https://uzivivmrixstxjvzkksz.supabase.co/functions/v1/b2b-bot/api/';
   // Leaflet 1.9.4 dist files with the SRI hashes published on leafletjs.com; the cdnjs fallback serves the same files
   const LEAFLET = {
@@ -67,7 +67,7 @@
     prof: { period: 'today', stats: null, loading: false },
     mgrs: null, pendingCall: null, callLog: null, lastRefresh: 0,
   };
-  function blankFilters() { return { q: '', category: [], district: [], status: [], fresh_days: null, mine: false, free: false, assigned_to: null, has_phone: false, sort: 'priority' }; }
+  function blankFilters() { return { q: '', category: [], district: [], status: [], fresh_days: null, ad_days: null, mine: false, free: false, assigned_to: null, has_phone: false, sort: 'priority' }; }
   const isOwner = () => !!(S.me && S.me.role === 'owner');
   let M = null; // the mock API
 
@@ -158,6 +158,25 @@
     if (isFuture(b)) return tr('opens_on', { date: fmtDateKey(b.fresh_at) });
     return tr(OPENED_BASIS.includes(b.fresh_basis) ? 'opened_ago' : 'seen_ago', { age: ageText(ageDays(b.fresh_at)) });
   }
+  // Blogger ads (API §6 Ad): the same 30-day rule as the server's priority order and the 📣 chip (ad_last_at >= today - 30)
+  const AD_DAYS = 30;
+  const adFresh = (b) => !!(b && b.ad_last_at) && ageDays(b.ad_last_at) <= AD_DAYS;
+  const adsOf = (b) => (Array.isArray(b && b.ads) ? b.ads : []).filter((a) => a && typeof a === 'object');
+  // "25-noy" / "25 ноя" from a YYYY-MM-DD key (the badge); the sheet uses fmtDateKey
+  function fmtDayShort(key) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(key || '')) return '';
+    const d = Number(key.slice(8, 10)), m = I.MONTHS_SHORT[LANG][Number(key.slice(5, 7)) - 1] || '';
+    return LANG === 'ru' ? `${d} ${m}` : `${d}-${m}`;
+  }
+  // 8 400 → "8 400 obunachi"; 12 500 → "12,5 ming obunachi" / "12,5 тыс. подписчиков"; 1 200 000 → "1,2 mln …"
+  function fmtFollowers(n) {
+    n = Math.round(Number(n));
+    if (!Number.isFinite(n) || n < 0) return '';
+    const dec = (x) => (x < 100 ? (Math.round(x * 10) / 10) : Math.round(x)).toString().replace('.', ',');
+    if (n >= 1e6) return tr('fol_m', { n: dec(n / 1e6) });
+    if (n >= 1e4) return tr('fol_k', { n: dec(n / 1e3) });
+    return tr('fol_n', { n: grp(n), c: n });
+  }
   // The reason chips: stored codes are written once (API §14 decision 11), so the freshness code is derived from
   // fresh_at today (none when older than a year), season_peak is dropped outside the season, unknown codes are hidden.
   const FRESH_TIERS = [[7, 'fresh_7d'], [30, 'fresh_30d'], [90, 'fresh_90d'], [180, 'fresh_180d'], [365, 'fresh_365d']];
@@ -222,6 +241,7 @@
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
     bulb: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/>',
     globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+    ext: '<path d="M14 4h6v6M20 4l-8.5 8.5"/><path d="M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/>',
   };
   const ic = (name, size) => `<svg class="ic" viewBox="0 0 24 24"${size ? ` style="width:${size}px;height:${size}px"` : ''} aria-hidden="true">${P[name] || ''}</svg>`;
 
@@ -561,6 +581,7 @@
   function quickChips(withSort) {
     const f = S.f;
     return `${withSort ? `<button type="button" class="chip sort" data-q="sort">${ic('sort', 16)} ${esc(lbl('sort', f.sort))}</button>` : ''}
+      <button type="button" class="chip ${f.ad_days ? 'on' : ''}" data-q="ads">📣 ${esc(tr('chip_ads'))}</button>
       <button type="button" class="chip ${f.fresh_days ? 'on' : ''}" data-q="fresh">🔥 ${esc(tr('chip_fresh'))}</button>
       <button type="button" class="chip ${f.mine ? 'on' : ''}" data-q="mine">${esc(tr('chip_mine'))}${S.counts && S.counts.my_businesses ? ` <span class="n">${S.counts.my_businesses}</span>` : ''}</button>
       <button type="button" class="chip ${f.has_phone ? 'on' : ''}" data-q="phone">${ic('phone', 15)} ${esc(tr('chip_phone'))}</button>`;
@@ -569,6 +590,7 @@
     const f = S.f;
     if (kind === 'sort') { openSort(); return; }
     if (kind === 'fresh') f.fresh_days = f.fresh_days ? null : 90;
+    if (kind === 'ads') f.ad_days = f.ad_days ? null : AD_DAYS;
     if (kind === 'mine') { f.mine = !f.mine; if (f.mine) f.free = false; }
     if (kind === 'phone') f.has_phone = !f.has_phone;
     haptic('select');
@@ -644,6 +666,7 @@
     if (f.district.length) b.district = f.district.slice();
     if (f.status.length) b.status = f.status.slice();
     if (f.fresh_days) b.fresh_days = f.fresh_days;
+    if (f.ad_days) b.ad_days = f.ad_days;
     if (f.mine) b.mine = true;
     if (f.free) b.free = true;
     if (isOwner() && f.assigned_to) b.assigned_to = f.assigned_to;
@@ -655,7 +678,7 @@
     }
     return b;
   }
-  const isFiltered = () => !!(S.f.q || activeFilterCount() || S.f.fresh_days || S.f.mine || S.f.has_phone);
+  const isFiltered = () => !!(S.f.q || activeFilterCount() || S.f.fresh_days || S.f.ad_days || S.f.mine || S.f.has_phone);
   async function loadList(reset) {
     const L = S.list;
     if (reset) { L.seq++; L.items = []; L.total = 0; L.done = false; L.err = null; L.cachedAt = 0; L.loading = false; L.at = null; }
@@ -738,6 +761,7 @@
         <div class="bc-t"><span class="bc-name">${esc(uzq(b.name))}</span>
           <div class="bc-sub"><span>${esc(catLabel(b.category))}</span>${b.fresh_at ? `<span class="fresh ${hot ? 'hot' : ''}">${hot ? `<span class="newb" title="${esc(tr('fresh_new'))}">🔥</span> ` : ''}${esc(freshText(b))}</span>` : ''}${assignTag(b) ? ' ' + assignTag(b) : ''}</div></div>
         ${statusTag(b.status)}</div>
+      ${adBadge(b)}
       <div class="score" title="${esc(tr('score'))}"><div class="bar"><i class="${scoreCls(b.score)}" style="width:${Math.max(2, Math.min(100, b.score))}%"></i></div><b>${b.score}</b></div>
       ${reasons ? `<div class="why">${reasons}</div>` : ''}
       ${place || dist || approx ? `<div class="addr">${ic('pin')}<span>${place}${place && dist ? ' · ' : ''}${dist}${approx}</span></div>` : ''}
@@ -747,8 +771,18 @@
       </div>
     </article>`;
   }
+  // «📣 Blogerda reklama · @blogger · 25-noy»: the newest ad within 30 days; a tap opens its post (http(s) only),
+  // without a link it is a plain strip and a tap opens the business like the rest of the card
+  function adBadge(b) {
+    if (!adFresh(b)) return '';
+    const a = adsOf(b)[0] || {};
+    const body = `<span class="lb">📣 ${esc(tr('ad_badge'))}</span>${a.blogger ? `<span class="u">· @${esc(a.blogger)}</span>` : ''}<span class="d">· ${esc(fmtDayShort(a.date || b.ad_last_at))}</span>`;
+    return isHttp(a.url) ? `<button class="adb" type="button" data-ad="${b.id}" title="${esc(tr('ad_open'))}">${body}${ic('ext', 15)}</button>` : `<div class="adb">${body}</div>`;
+  }
   const findBiz = (id) => S.list.items.find((x) => x.id === id);
   function onListClick(e) {
+    const ad = e.target.closest('[data-ad]');
+    if (ad) { const a = adsOf(findBiz(+ad.dataset.ad))[0]; if (a) { haptic('light'); openLink(a.url); } return; }
     const call = e.target.closest('[data-call]');
     if (call) { onCall(findBiz(+call.dataset.call), e); return; }
     const rt = e.target.closest('[data-route]');
@@ -798,6 +832,7 @@
   // ---------- sort & filters ----------
   function openSort() {
     const sh = sheet(tr('sort_title'), `<div class="radios">${SORTS.map((s) => `<button type="button" data-s="${s}" class="${S.f.sort === s ? 'on' : ''}"><span>${esc(lbl('sort', s))}</span>${S.f.sort === s ? ic('check', 18) : ''}</button>`).join('')}</div>
+      <p class="hint">📣 ${esc(tr('sort_ads_hint'))}</p>
       <p class="hint">📍 ${esc(lbl('sort', 'near'))}: ${esc(tr('loc_notice'))}</p>`);
     sh.body.addEventListener('click', (e) => { const b = e.target.closest('[data-s]'); if (!b) return; closeSheet(sh); chooseSort(b.dataset.s); });
   }
@@ -836,11 +871,13 @@
         <div class="opts" data-g="category">${cats.map((c) => `<button type="button" data-v="${c}" class="${d.category.includes(c) ? 'on' : ''}">${catEmoji(c)} ${esc(catLabel(c))}${catCount[c] ? ` <small>${catCount[c]}</small>` : ''}</button>`).join('')}</div>
         <div class="sec">${esc(tr('f_district'))}</div>
         <div class="opts" data-g="district">${dists.map((x) => `<button type="button" data-v="${esc(x[0])}" class="${d.district.includes(x[0]) ? 'on' : ''}">${esc(distLabel(x[0]))}${x[1] ? ` <small>${x[1]}</small>` : ''}</button>`).join('')}</div>
+        <label class="toggle"><span>📣 ${esc(tr('f_ads'))}</span><input type="checkbox" id="fAds" ${d.ad_days ? 'checked' : ''}></label>
         <label class="toggle"><span>${esc(tr('f_phone'))}</span><input type="checkbox" id="fPhone" ${d.has_phone ? 'checked' : ''}></label>
         <div class="sticky"><div class="btns"><button class="btn light" type="button" id="fReset">${esc(tr('f_reset'))}</button><button class="btn coral" type="button" id="fApply">${esc(tr('f_apply'))}</button></div></div>`;
       const mg = sh.body.querySelector('#fMgr');
       if (mg) mg.addEventListener('change', () => { d.assigned_to = mg.value ? Number(mg.value) : null; if (d.assigned_to) { d.mine = false; d.free = false; } draw(); });
       sh.body.querySelector('#fPhone').addEventListener('change', (e) => { d.has_phone = e.target.checked; });
+      sh.body.querySelector('#fAds').addEventListener('change', (e) => { d.ad_days = e.target.checked ? AD_DAYS : null; });
       sh.body.querySelector('#fReset').addEventListener('click', () => { const s = d.sort, q = d.q; Object.assign(d, blankFilters(), { sort: s, q }); haptic('select'); draw(); });
       sh.body.querySelector('#fApply').addEventListener('click', () => { S.f = d; closeSheet(sh); filtersChanged(); });
     };
@@ -932,6 +969,7 @@
           ${b.lat != null ? `<button class="btn" type="button" id="bsYa">${ic('route', 18)} ${esc(tr('route'))}</button>` : ''}
           ${b.phone ? `<button class="iconbtn" type="button" id="bsCopy" aria-label="${esc(tr('copy'))}" style="width:48px;height:48px">${ic('copy', 18)}</button>` : ''}
         </div>
+        ${adSection(b)}
         <div class="actgrid">${acts.map((a) => `<button class="btn ${a[3]}" type="button" data-act="${a[0]}">${ic(a[1])}<span>${esc(a[2])}</span></button>`).join('')}</div>
         ${free && !owner ? `<p class="hint">${esc(tr('b_free_hint'))}</p>` : ''}
         <div class="box"><div class="kv">${kv.map((r) => `<div><span>${esc(r[0])}</span><b>${r[1]}</b></div>`).join('')}</div></div>
@@ -958,6 +996,7 @@
         }).catch(() => { const el = q('#bsMap'); if (el) el.remove(); });
       }
       sh.body.querySelectorAll('[data-link]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); openLink(a.dataset.link); }));
+      sh.body.querySelectorAll('[data-adpost]').forEach((x) => x.addEventListener('click', () => { const a = adsOf(b)[+x.dataset.adpost]; if (a) { haptic('light'); openLink(a.url); } }));
       sh.body.querySelectorAll('[data-call2]').forEach((a) => a.addEventListener('click', (e) => { copyText(a.dataset.call2, tr('copied_phone', { phone: fmtPhone(a.dataset.call2) }), fmtPhone(a.dataset.call2)); S.pendingCall = { id: b.id, name: b.name, category: b.category, at: Date.now() }; if (MOCK) e.preventDefault(); }));
       sh.body.querySelectorAll('[data-meet]').forEach((x) => x.addEventListener('click', () => openMeeting(+x.dataset.meet, null, reload)));
       sh.body.querySelectorAll('[data-deal]').forEach((x) => x.addEventListener('click', () => openDeal(+x.dataset.deal, d.deals.find((y) => y.id === +x.dataset.deal), reload)));
@@ -978,6 +1017,22 @@
     };
     draw();
     if (opts.then) opts.then(d.business);
+  }
+  // the sheet section «Blogerlardagi reklama»: every stored ad, newest first (blogger, name, followers / date, kind);
+  // a row with an http(s) post link opens it
+  function adSection(b) {
+    const ads = adsOf(b);
+    if (!ads.length) return '';
+    const rows = ads.map((a, i) => {
+      const who = a.blogger ? '@' + a.blogger : tr('ad_blogger');
+      const l1 = [a.blogger_name, a.followers != null ? fmtFollowers(a.followers) : ''].filter(Boolean).join(' · ');
+      const l2 = [a.date ? fmtDateKey(a.date) : '', a.kind && I.ENUM.adkind[a.kind] ? lbl('adkind', a.kind) : ''].filter(Boolean).join(' · ');
+      const inner = `<div class="t"><b>${esc(who)}</b>${l1 ? `<small>${esc(l1)}</small>` : ''}${l2 ? `<small>${esc(l2)}</small>` : ''}</div>`;
+      return isHttp(a.url)
+        ? `<button class="it" type="button" data-adpost="${i}" title="${esc(tr('ad_open'))}">${inner}<span class="adgo">${ic('ext', 18)}</span></button>`
+        : `<div class="it">${inner}</div>`;
+    }).join('');
+    return `<div class="box adbox"><h3>📣 ${esc(tr('ad_title'))}</h3><div class="list">${rows}</div><p class="hint">${esc(tr('ad_src'))}</p></div>`;
   }
   function tlRow(a) {
     const who = a.manager_name ? esc(a.manager_name) + ' · ' : '';
@@ -1334,7 +1389,7 @@
     $('mapLegend').hidden = true;
     el.dataset.id = p.id;
     el.innerHTML = `<div class="row" style="justify-content:flex-start;gap:10px"><span class="emo">${catEmoji(p.category)}</span><div class="grow"><b style="display:block;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(uzq(p.name))}</b>
-      <div class="tags" style="margin-top:3px">${statusTag(p.status)}<span class="tag ${p.score >= 70 ? 'coral' : ''}">⭐ ${p.score}</span>${p.assigned === 'me' ? `<span class="tag blue">${esc(tr('tag_mine'))}</span>` : ''}${p.approx ? `<span class="approx">${esc(tr('approx'))}</span>` : ''}</div></div>
+      <div class="tags" style="margin-top:3px">${statusTag(p.status)}<span class="tag ${p.score >= 70 ? 'coral' : ''}">⭐ ${p.score}</span>${adFresh(p) ? `<span class="tag coral">📣 ${esc(tr('ad_badge'))}</span>` : ''}${p.assigned === 'me' ? `<span class="tag blue">${esc(tr('tag_mine'))}</span>` : ''}${p.approx ? `<span class="approx">${esc(tr('approx'))}</span>` : ''}</div></div>
       <button class="x" type="button" data-mc="close" aria-label="${esc(tr('close'))}">${ic('close', 16)}</button></div>
       <div class="btns"><button class="btn line" type="button" data-mc="open">${esc(tr('open'))}</button>${p.phone ? `<a class="btn coral" href="tel:${esc(p.phone)}" data-mc="call">${ic('phone', 17)} ${esc(tr('call'))}</a>` : ''}<button class="btn light" type="button" data-mc="route">${ic('route', 17)} ${esc(tr('route'))}</button></div>`;
     el.hidden = false;
@@ -2028,7 +2083,7 @@
     $('bootText').textContent = tr('boot_open');
     if (!IN_TG && !MOCK) { stopScreen('boot_tg_title', 'boot_tg_text'); return; }
     if (MOCK) {
-      try { await loadScript('mock.js?v=2'); } catch (e) { stopScreen('boot_conn_title', 'err_network'); return; }
+      try { await loadScript('mock.js?v=3'); } catch (e) { stopScreen('boot_conn_title', 'err_network'); return; }
       M = window.B2BMock.create(MOCK_AS, { offline: Q.has('offline'), lang: LANG });
       window.__b2b = { mock: M, state: S, offline(v) { M.offline = !!v; window.dispatchEvent(new Event(v ? 'offline' : 'online')); } };
     }
