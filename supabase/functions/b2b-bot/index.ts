@@ -1,6 +1,7 @@
 // b2b-bot — SUPER AYIQ B2B: the Telegram bot and the Mini App API of the driver-managers ("haydovchi-menejer").
-// Contract: docs/API.md v1 + blogger ads (2026-12-02, private). Schema: supabase/migrations/20261202000000_b2b_init.sql
-// and 20261202120000_b2b_ads.sql (ad_last_at, ads, b2b_list_businesses with p_ad_days).
+// Contract: docs/API.md v1 + blogger ads + «Savat» basket (API §15, 2026-12-02, private). Schema:
+// supabase/migrations/20261202000000_b2b_init.sql, 20261202120000_b2b_ads.sql (ad_last_at, ads, b2b_list_businesses with
+// p_ad_days) and 20261202150000_b2b_basket.sql (b2b_managers.can_plan, b2b_basket).
 //
 // Doors (one function, verify_jwt = false):
 //   OPTIONS *               CORS preflight for the Mini App origins.
@@ -365,6 +366,17 @@ function enumOne(v: unknown, field: string, allowed: string[]): string {
   if (typeof v !== "string" || !allowed.includes(v)) return bad(field);
   return v;
 }
+// A list of ids, 1..max after dropping duplicates (a single id counts as a one-element list, API §5).
+function idList(v: unknown, field: string, max: number): number[] {
+  const a = Array.isArray(v) ? v : v === null || v === undefined ? [] : [v];
+  const out = new Set<number>();
+  for (const x of a) {
+    out.add(int(x, field, 1, MAX_ID));
+    if (out.size > max) return bad(field);
+  }
+  if (!out.size) return bad(field);
+  return [...out];
+}
 function phoneOf(v: unknown, field: string): string | null {
   if (v === null || v === undefined) return null;
   if (typeof v !== "string" && typeof v !== "number") return bad(field);
@@ -502,6 +514,9 @@ async function resolveMe(id: number, user: Row | null, forced: Role | null): Pro
   return { id, role: "manager", row, tg: user };
 }
 const isOwner = (me: Me) => me.role === "owner";
+// A planner may fill drivers' baskets (API §15): the owner, or a faol manager the owner gave the operator right can_plan.
+// Everywhere else an operator keeps the manager visibility of §4.2.
+const isPlanner = (me: Me) => isOwner(me) || (!!me.row && me.row.status === "faol" && me.row.can_plan === true);
 const meName = (me: Me) => (me.row ? displayName(me.row) : tgName(me.tg) || `ID ${me.id}`);
 
 // ---------- objects (API §6) ----------
@@ -605,6 +620,12 @@ const managerOut = (r: Row, role: Role, assigned: number, open: number): Row => 
   commission_pct: Number(r.commission_pct ?? 15), lang: rowLang(r), last_lat: numOrNull(r.last_lat), last_lon: numOrNull(r.last_lon),
   last_loc_at: r.last_loc_at ?? null, last_seen_at: r.last_seen_at ?? null, created_at: r.created_at ?? null, approved_at: r.approved_at ?? null,
   approved_by: numOrNull(r.approved_by), assigned_count: assigned, open_deals: open,
+  can_plan: role === "owner" || r.can_plan === true, // API §15: the operator right (owner rows: always)
+});
+// The open basket item of a business (API §15, `business` detail).
+const basketOut = (r: Row, names: Map<number, string>): Row => ({
+  id: Number(r.id), manager_id: Number(r.manager_id), manager_name: nameIn(names, r.manager_id), note: r.note ?? null,
+  created_at: r.created_at ?? null, added_by_name: nameIn(names, r.added_by),
 });
 const BRIEF_COLS = "id,name,category,district,address,landmark,lat,lon,phone,status";
 // Businesses and manager names for a list of meetings or deals.
@@ -753,6 +774,11 @@ const ACTIONS: Record<string, Action> = {
   manager_save: { owner: true, run: aManagerSave },
   settings_get: { owner: true, run: aSettingsGet },
   settings_save: { owner: true, run: aSettingsSave },
+  // API §15 «Savat»: `owner: true` would mean owner-only, so the planner checks (owner or can_plan) are in the handlers
+  basket: { run: aBasket },
+  basket_add: { run: aBasketAdd },
+  basket_remove: { run: aBasketRemove },
+  basket_done: { run: aBasketDone },
 };
 
 // The API body is read before authentication, so it is read with a byte cap: a declared Content-Length over the cap is
@@ -837,7 +863,7 @@ async function aMe(me: Me): Promise<Row> {
   if (me.row) await updateRows("b2b_managers", { last_seen_at: nowIso }, { tg_id: me.id });
   const today = tday(nowMs), from = iso(dayStart(today)), to = iso(dayStart(today) + DAY);
   const scope = (q: any) => (owner ? q : q.eq("manager_id", me.id));
-  const [s, mine, myBusinesses, meetingsToday, needs, openDeals, pending, facets] = await Promise.all([
+  const [s, mine, myBusinesses, meetingsToday, needs, openDeals, pending, facets, basket] = await Promise.all([
     loadSettings(),
     managerCounts(me.id),
     countOf(counter("b2b_businesses").eq("assigned_to", me.id).in("status", ACTIVE_STATUSES), "my businesses"),
@@ -846,18 +872,20 @@ async function aMe(me: Me): Promise<Row> {
     countOf(scope(counter("b2b_deals").in("stage", OPEN_STAGES)), "open deals"),
     owner ? countOf(counter("b2b_managers").eq("status", "kutilmoqda"), "pending") : Promise.resolve(0),
     facetsOf(me),
+    countOf(counter("b2b_basket").eq("manager_id", me.id).eq("status", "kutilmoqda"), "basket"), // API §15: own open items
   ]);
+  // me.can_plan tells the app to show the planner UI (API §15), so it is the caller's resolved right
   const meObj = me.row
-    ? managerOut({ ...me.row, last_seen_at: nowIso }, me.role, mine.assigned, mine.open)
+    ? { ...managerOut({ ...me.row, last_seen_at: nowIso }, me.role, mine.assigned, mine.open), can_plan: isPlanner(me) }
     : {
       tg_id: me.id, name: "Selftest", username: null, phone: null, role: me.role, status: "faol", commission_pct: s.default_commission_pct,
       lang: "uz", last_lat: null, last_lon: null, last_loc_at: null, last_seen_at: null, created_at: nowIso, approved_at: null,
-      approved_by: null, assigned_count: 0, open_deals: 0,
+      approved_by: null, assigned_count: 0, open_deals: 0, can_plan: isPlanner(me),
     };
   return {
     me: meObj,
     settings: { packages: s.packages, claim_limit: s.claim_limit, reminder_minutes: s.reminder_minutes, center: s.center, default_commission_pct: s.default_commission_pct },
-    counts: { my_businesses: myBusinesses, meetings_today: meetingsToday, needs_result: needs, open_deals: openDeals, pending_managers: pending },
+    counts: { my_businesses: myBusinesses, meetings_today: meetingsToday, needs_result: needs, open_deals: openDeals, pending_managers: pending, basket },
     facets, server_time: nowIso, today,
   };
 }
@@ -948,19 +976,26 @@ async function aBusiness(me: Me, b: Row): Promise<Row> {
   const p = pairOf(b, "global");
   const biz = await visibleBiz(me, id);
   const own = (q: any) => (isOwner(me) ? q : q.eq("manager_id", me.id));
-  const [acts, meetings, deals] = await Promise.all([
+  const [acts, meetings, deals, openItems] = await Promise.all([
     db.from("b2b_activity").select("*").eq("business_id", id).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(100),
     own(db.from("b2b_meetings").select("*").eq("business_id", id)).order("starts_at", { ascending: false }).limit(50),
     own(db.from("b2b_deals").select("*").eq("business_id", id)).order("created_at", { ascending: false }).limit(200),
-  ]).then((rs: Row[]) => rs.map((r, i) => must<Row[]>(r, ["activity", "meetings", "deals"][i]) ?? []));
-  const names = await namesOf([biz.assigned_to, ...acts.map((a) => a.manager_id), ...meetings.map((m) => m.manager_id), ...deals.map((d) => d.manager_id)]);
+    db.from("b2b_basket").select("*").eq("business_id", id).eq("status", "kutilmoqda").limit(1), // at most one (unique index)
+  ]).then((rs: Row[]) => rs.map((r, i) => must<Row[]>(r, ["activity", "meetings", "deals", "basket"][i]) ?? []));
+  const item = openItems[0] ?? null;
+  const names = await namesOf([biz.assigned_to, ...acts.map((a) => a.manager_id), ...meetings.map((m) => m.manager_id), ...deals.map((d) => d.manager_id),
+    item?.manager_id, item?.added_by]);
   const distance = p && biz.lat !== null && biz.lon !== null ? distM(p.lat, p.lon, Number(biz.lat), Number(biz.lon)) : null;
   const nowMs = now();
+  // API §15: the open basket item, for a planner and for that item's driver (null for others). Sent at the top level and
+  // inside `business` (detail only), so either read of the contract's «business.basket» finds it.
+  const basket = item && (isPlanner(me) || Number(item.manager_id) === me.id) ? basketOut(item, names) : null;
   return {
-    business: bizFor(me, bizOut(biz, nameIn(names, biz.assigned_to), distance)),
+    business: { ...bizFor(me, bizOut(biz, nameIn(names, biz.assigned_to), distance)), basket },
     activity: acts.map((a) => actFor(me, actOut(a, names))),
     meetings: meetings.map((m) => meetingOut(m, biz, names, nowMs)),
     deals: deals.map((d) => dealOut(d, biz, names)),
+    basket,
   };
 }
 
@@ -1104,6 +1139,7 @@ async function aBusinessStatus(me: Me, b: Row): Promise<Row> {
   const st = await heldBiz(me, id);
   if (status === "mijoz" && !isOwner(me)) throw new HttpError(403, "forbidden");
   await setStatus(me, st, status, "manual", note);
+  if (status === "yopiq") await dropBasketItem(id); // API §15.5: a closed business leaves the basket
   return { business: await bizResult(me, st) };
 }
 
@@ -1121,6 +1157,7 @@ async function aBusinessRelease(me: Me, b: Row): Promise<Row> {
   if (st.assigned_to === null || st.assigned_to === undefined) return { already: true, business: await bizResult(me, st) };
   if (!isOwner(me) && Number(st.assigned_to) !== me.id) throw new HttpError(403, "not_yours");
   await moveBiz(me, st, null, "release");
+  await dropBasketItem(id); // API §15.5: a released business leaves the basket
   return { already: false, business: await bizResult(me, st) };
 }
 async function aBusinessAssign(me: Me, b: Row): Promise<Row> {
@@ -1137,6 +1174,7 @@ async function aBusinessAssign(me: Me, b: Row): Promise<Row> {
   if (current === to) return { already: true, business: await bizResult(me, st) };
   if (current === null && to !== null) await claimBiz(st, to, null, "assign");
   else await moveBiz(me, st, to, "assign");
+  await dropBasketItem(id, to); // API §15.5: the item leaves the old driver's basket
   if (to !== null && to !== me.id) await notifyAssigned(to, st);
   return { already: false, business: await bizResult(me, st) };
 }
@@ -1159,6 +1197,8 @@ async function aActivityAdd(me: Me, b: Row): Promise<Row> {
   const touch = { last_activity_at: nowIso };
   if ((kind === "tashrif" || kind === "qongiroq") && (st.status === "yangi" || st.status === "rejada")) await setStatus(me, st, "boglanildi", "activity", null, touch);
   else await patchBiz(st, touch);
+  // API §15: a visit closes the business's open basket item, whoever's basket it is in (0 rows when there is none)
+  if (kind === "tashrif") await updateRows("b2b_basket", { status: "bajarildi", done_at: nowIso, updated_at: nowIso }, { business_id: bid, status: "kutilmoqda" });
   if (kind === "tashrif" && p) await updateRows("b2b_managers", { last_lat: p.lat, last_lon: p.lon, last_loc_at: nowIso }, { tg_id: me.id });
   const names = await namesOf([me.id]);
   return { activity: actOut(act, names), business: await bizResult(me, st) };
@@ -1558,6 +1598,8 @@ async function aManagerSave(me: Me, b: Row): Promise<Row> {
     if (!twoDecimals(pct)) return bad("commission_pct");
   }
   const name = has(b, "name") ? str(b.name, "name", 80) : undefined;
+  // API §15: the operator right; absent or null = unchanged, else a §5 boolean (only JSON true is true), as is_chain
+  const canPlan = has(b, "can_plan") && b.can_plan !== null ? bool(b.can_plan) : undefined;
   const release = bool(b.release);
   const row = await mgrRow(tgId);
   if (!row) throw new HttpError(404, "not_found");
@@ -1568,6 +1610,7 @@ async function aManagerSave(me: Me, b: Row): Promise<Row> {
   const patch: Row = {};
   if (pct !== undefined) patch.commission_pct = pct;
   if (name !== undefined) patch.name = name;
+  if (canPlan !== undefined) patch.can_plan = canPlan;
   if (changed) {
     patch.status = status;
     if (row.role === "owner") patch.role = "manager"; // owner rights come only from tg_chatlar
@@ -1657,6 +1700,167 @@ async function aSettingsSave(me: Me, b: Row): Promise<Row> {
   for (const [key, value] of Object.entries(put)) await upsertRow("b2b_settings", { key, value, updated_by: me.id }, "key");
   const merged = isDry() ? { ...cur, ...put } as Settings : await loadSettings();
   return { settings: settingsView(merged) };
+}
+
+// ---------- «Savat», the visit basket (API §15) ----------
+// A planner (owner or can_plan operator) puts businesses into a driver's basket; the driver drives through it, nearest
+// first, and a visit (activity_add 'tashrif') or basket_done closes the item. At most one open item per business
+// (unique index on business_id where status = 'kutilmoqda').
+const BASKET_MAX = 200; // open items returned per basket
+const BASKET_ADD_MAX = 50; // business_ids per basket_add
+const BASKET_NOTE_MAX = 300; // = the b2b_basket_note_chk check
+// The driver's open items: created_at asc, or with p distance_m asc (items without coordinates last). `business` is the
+// list shape of §7.4 (newest 2 ads, distance_m from p). ownOnly (a driver who is not a planner): the §4.2 visibility still
+// holds, so an item whose business went to a colleague after it was put into the basket is left out.
+async function basketItems(me: Me, driver: number, p: { lat: number; lon: number } | null, ownOnly: boolean): Promise<Row[]> {
+  const rows: Row[] = must(await db.from("b2b_basket").select("*").eq("manager_id", driver).eq("status", "kutilmoqda")
+    .order("created_at").order("id").limit(BASKET_MAX), "basket") ?? [];
+  if (!rows.length) return [];
+  const found: Row[] = must(await db.from("b2b_businesses").select("*").in("id", uniqIds(rows.map((r) => r.business_id))), "basket businesses") ?? [];
+  const biz = new Map<number, Row>();
+  for (const x of found) biz.set(Number(x.id), x);
+  const names = await namesOf([...found.map((x) => x.assigned_to), ...rows.map((r) => r.added_by)]);
+  const items: Row[] = [];
+  for (const r of rows) {
+    const x = biz.get(Number(r.business_id));
+    if (!x || (ownOnly && !canSee(me, x))) continue;
+    const distance = p && x.lat !== null && x.lon !== null ? distM(p.lat, p.lon, Number(x.lat), Number(x.lon)) : null;
+    items.push({
+      id: Number(r.id), business_id: Number(r.business_id), manager_id: Number(r.manager_id), note: r.note ?? null,
+      // the §6 Business added_by rule: a non-owner gets only his own id
+      added_by: isOwner(me) || Number(r.added_by) === me.id ? numOrNull(r.added_by) : null,
+      added_by_name: nameIn(names, r.added_by), created_at: r.created_at ?? null,
+      business: bizFor(me, bizOut(x, nameIn(names, x.assigned_to), distance, LIST_ADS)),
+    });
+  }
+  if (p) {
+    items.sort((i1, i2) => {
+      const d1 = i1.business.distance_m, d2 = i2.business.distance_m;
+      return d1 === null ? (d2 === null ? 0 : 1) : d2 === null ? -1 : d1 - d2;
+    });
+  }
+  return items;
+}
+// Every faol b2b_managers row (owners too, any can_plan) with his open items and the items closed today (Tashkent).
+async function basketDrivers(): Promise<Row[]> {
+  const today = tday(now()), t0 = iso(dayStart(today)), t1 = iso(dayStart(today) + DAY);
+  const [mgrs, waiting, done] = await Promise.all([
+    db.from("b2b_managers").select("tg_id,name,username,role,can_plan").eq("status", "faol").limit(1000).then((r: Row) => must<Row[]>(r, "drivers") ?? []),
+    pages((from, to) => db.from("b2b_basket").select("id,manager_id").eq("status", "kutilmoqda").order("id").range(from, to), "basket waiting"),
+    pages((from, to) => db.from("b2b_basket").select("id,manager_id").eq("status", "bajarildi").gte("done_at", t0).lt("done_at", t1).order("id").range(from, to), "basket done"),
+  ]);
+  const tally = (rows: Row[]) => {
+    const m = new Map<number, number>();
+    for (const r of rows) m.set(Number(r.manager_id), (m.get(Number(r.manager_id)) ?? 0) + 1);
+    return m;
+  };
+  const w = tally(waiting), d = tally(done);
+  return mgrs.map((r) => ({
+    tg_id: Number(r.tg_id), name: displayName(r), username: r.username ?? null, can_plan: r.role === "owner" || r.can_plan === true,
+    waiting: w.get(Number(r.tg_id)) ?? 0, done_today: d.get(Number(r.tg_id)) ?? 0,
+  })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// 15.1 basket — any. Not a planner: his own basket (manager_id is ignored, like the owner-only filters of §4.2).
+// Planner: without manager_id only the drivers (items []), with it that driver's basket and the drivers.
+async function aBasket(me: Me, b: Row): Promise<Row> {
+  const p = pairOf(b, "global") ?? null;
+  if (!isPlanner(me)) return { manager_id: me.id, items: await basketItems(me, me.id, p, true) };
+  const driver = b.manager_id === null || b.manager_id === undefined ? null : int(b.manager_id, "manager_id", 1, MAX_ID);
+  const [items, drivers] = await Promise.all([driver === null ? Promise.resolve([] as Row[]) : basketItems(me, driver, p, false), basketDrivers()]);
+  return { manager_id: driver, items, drivers };
+}
+
+// 15.2 basket_add — planner
+// Puts one business, already assigned to the driver, into his basket: 'already' (waiting in his basket), 'moved' (it was
+// waiting in another driver's basket) or 'added'. A concurrent add, move or close of the same business (the unique
+// index: 23505; the conditional move: 0 rows) is read again once.
+async function basketPut(me: Me, bid: number, driver: number, note: string | null, nowIso: string): Promise<string> {
+  const once = async (): Promise<string> => {
+    const cur: Row | null = must(await db.from("b2b_basket").select("id,manager_id").eq("business_id", bid).eq("status", "kutilmoqda").maybeSingle(), "basket item");
+    if (cur && Number(cur.manager_id) === driver) return "already";
+    if (cur) {
+      await updateIf("b2b_basket", { manager_id: driver, updated_at: nowIso }, { id: Number(cur.id), status: "kutilmoqda" }, new HttpError(409, "taken"));
+      return "moved";
+    }
+    await insertRow("b2b_basket", { business_id: bid, manager_id: driver, added_by: me.id, note, status: "kutilmoqda" });
+    return "added";
+  };
+  try {
+    return await once();
+  } catch (error) {
+    if (!((error instanceof DbError && error.code === "23505") || (error instanceof HttpError && error.code === "taken"))) throw error;
+    return await once();
+  }
+}
+// The business left its driver (business_assign to someone else, business_release, business_status 'yopiq'): its open
+// item is removed (olib_tashlandi), unless it already waits in the basket of keepFor (the new assignee).
+async function dropBasketItem(bid: number, keepFor: number | null = null) {
+  const cur: Row | null = must(await db.from("b2b_basket").select("id,manager_id").eq("business_id", bid).eq("status", "kutilmoqda").maybeSingle(), "basket item");
+  if (cur && (keepFor === null || Number(cur.manager_id) !== keepFor)) {
+    await updateRows("b2b_basket", { status: "olib_tashlandi", updated_at: iso(now()) }, { id: Number(cur.id), status: "kutilmoqda" });
+  }
+}
+// One business of basket_add: the checks and the assignment of business_assign (§7.12), then basketPut.
+async function basketAddOne(me: Me, bid: number, driver: number, note: string | null, nowIso: string): Promise<{ result: string; biz: Row | null }> {
+  const st = await one("b2b_businesses", "id", bid);
+  if (!st) return { result: "not_found", biz: null };
+  if (st.status === "yopiq") return { result: "closed", biz: st };
+  const current = numOrNull(st.assigned_to);
+  if (current !== null && current !== driver && !isOwner(me)) return { result: "assigned_other", biz: st }; // an operator re-assigns nothing
+  try {
+    if (current === null) await claimBiz(st, driver, null, "assign"); // free: b2b_claim_business 'assign', no limit
+    else if (current !== driver) await moveBiz(me, st, driver, "assign"); // the owner takes it from another manager
+    return { result: await basketPut(me, bid, driver, note, nowIso), biz: st };
+  } catch (error) {
+    // the business changed hands (409 taken) or was deleted (404) after the read above
+    if (error instanceof HttpError && (error.code === "taken" || error.code === "not_found")) {
+      return { result: error.code === "taken" ? "assigned_other" : "not_found", biz: st };
+    }
+    throw error;
+  }
+}
+async function aBasketAdd(me: Me, b: Row): Promise<Row> {
+  if (!isPlanner(me)) throw new HttpError(403, "forbidden");
+  const driver = int(b.manager_id, "manager_id", 1, MAX_ID);
+  const ids = idList(b.business_ids, "business_ids", BASKET_ADD_MAX);
+  const note = str(b.note, "note", BASKET_NOTE_MAX, { multiline: true });
+  const drv = await mgrRow(driver);
+  if (!drv || drv.status !== "faol") return bad("manager_id");
+  const nowIso = iso(now());
+  const results: Row[] = [], put: Row[] = [];
+  for (const id of ids) { // one at a time, in the order sent
+    const { result, biz } = await basketAddOne(me, id, driver, note, nowIso);
+    results.push({ business_id: id, result });
+    if (biz && (result === "added" || result === "moved")) put.push(biz);
+  }
+  if (put.length && driver !== me.id) await notifyBasket(drv, put, note);
+  return { added: results.filter((r) => r.result === "added").length, moved: results.filter((r) => r.result === "moved").length, results };
+}
+
+// 15.3 basket_remove — planner. The business stays assigned. Unknown or no longer open id → already.
+async function aBasketRemove(me: Me, b: Row): Promise<Row> {
+  if (!isPlanner(me)) throw new HttpError(403, "forbidden");
+  const id = int(b.id, "id", 1, MAX_ID);
+  const item = await one("b2b_basket", "id", id);
+  if (!item || item.status !== "kutilmoqda") return { removed: false, already: true };
+  // only while it is still open (closed in between → already)
+  const rows = await updateRows("b2b_basket", { status: "olib_tashlandi", updated_at: iso(now()) }, { id, status: "kutilmoqda" });
+  if (!isDry() && !rows.length) return { removed: false, already: true };
+  return { removed: true, already: false };
+}
+
+// 15.4 basket_done — the item's driver or a planner (others 403 not_yours). No longer open → already.
+async function aBasketDone(me: Me, b: Row): Promise<Row> {
+  const id = int(b.id, "id", 1, MAX_ID);
+  const item = await one("b2b_basket", "id", id);
+  if (!item) throw new HttpError(404, "not_found");
+  if (!isPlanner(me) && Number(item.manager_id) !== me.id) throw new HttpError(403, "not_yours");
+  if (item.status !== "kutilmoqda") return { done: false, already: true };
+  const nowIso = iso(now());
+  const rows = await updateRows("b2b_basket", { status: "bajarildi", done_at: nowIso, updated_at: nowIso }, { id, status: "kutilmoqda" });
+  if (!isDry() && !rows.length) return { done: false, already: true };
+  return { done: true, already: false };
 }
 
 // ---------- Telegram ----------
@@ -1766,6 +1970,19 @@ async function notifyDealPaid(to: number, d: Row) {
     ? `💰 <b>Оплата подтверждена!</b>\n${esc(d.business?.name)} — ${som(d.paid_amount)} ${money}\nВаша доля (${pctText(d.commission_pct)}%): <b>${som(d.commission_earned)} ${money}</b>`
     : `💰 <b>To'lov tasdiqlandi!</b>\n${esc(d.business?.name)} — ${som(d.paid_amount)} ${money}\nSizning ulushingiz (${pctText(d.commission_pct)}%): <b>${som(d.commission_earned)} ${money}</b>`;
   await send(to, text, inline([[webApp(L(TX.dealsBtn, lang), `tab=deals&deal=${d.id}`)]]));
+}
+// API §15 `basket`: one message per basket_add to the driver (not de-duplicated, like §8.6): how many were added or moved
+// into his basket, the first 5 of them, the planner's note. The button opens his basket.
+async function notifyBasket(to: Row, list: Row[], note: string | null) {
+  const lang = rowLang(to), n = list.length;
+  const head = lang === "ru" ? `🧺 В вашу корзину добавлено бизнесов: ${n}` : `🧺 Savatingizga ${n} ta biznes qo'shildi`;
+  const lines = list.slice(0, 5).map((b) => {
+    const cat = CATEGORY[b.category] ?? CATEGORY.boshqa;
+    return `${cat.emoji} <b>${esc(b.name)}</b>${b.district ? `, ${esc(b.district)}` : ""}`;
+  });
+  if (n > 5) lines.push("…");
+  const text = `${head}\n${lines.join("\n")}${note ? `\n\n📝 ${esc(note)}` : ""}`;
+  await send(Number(to.tg_id), text, inline([[webApp(L(TX.panelBtn, lang), "tab=businesses&basket=1")]]));
 }
 
 // ---------- the webhook (API §8) ----------
