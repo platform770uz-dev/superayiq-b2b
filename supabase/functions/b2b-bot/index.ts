@@ -1,5 +1,6 @@
 // b2b-bot — SUPER AYIQ B2B: the Telegram bot and the Mini App API of the driver-managers ("haydovchi-menejer").
-// Contract: docs/API.md v1 (2026-12-02, private). Schema: supabase/migrations/20261202000000_b2b_init.sql.
+// Contract: docs/API.md v1 + blogger ads (2026-12-02, private). Schema: supabase/migrations/20261202000000_b2b_init.sql
+// and 20261202120000_b2b_ads.sql (ad_last_at, ads, b2b_list_businesses with p_ad_days).
 //
 // Doors (one function, verify_jwt = false):
 //   OPTIONS *               CORS preflight for the Mini App origins.
@@ -514,7 +515,22 @@ async function namesOf(ids: unknown[]): Promise<Map<number, string>> {
   return m;
 }
 const nameIn = (names: Map<number, string>, id: unknown) => (id === null || id === undefined ? null : names.get(Number(id)) ?? `ID ${id}`);
-function bizOut(r: Row, assignedName: string | null, distance: unknown): Row {
+// Blogger ads (API §6 Ad): the stored array (newest first, at most 10, written by the import) with a fixed key set,
+// sorted by date again so "newest" holds even for a hand-edited row. List items carry only the newest LIST_ADS.
+const LIST_ADS = 2;
+const strOrNull = (v: unknown) => (typeof v === "string" ? v : null);
+function adsOut(v: unknown, max = Infinity): Row[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((a) => a && typeof a === "object" && !Array.isArray(a))
+    .map((a: Row) => ({
+      blogger: strOrNull(a.blogger), blogger_name: strOrNull(a.blogger_name),
+      followers: typeof a.followers === "number" && Number.isFinite(a.followers) ? a.followers : null,
+      url: strOrNull(a.url), date: strOrNull(a.date), kind: strOrNull(a.kind),
+    }))
+    .sort((a, b) => (a.date === b.date ? 0 : a.date === null ? 1 : b.date === null ? -1 : a.date < b.date ? 1 : -1))
+    .slice(0, max);
+}
+function bizOut(r: Row, assignedName: string | null, distance: unknown, adsMax = Infinity): Row {
   return {
     id: Number(r.id), name: r.name, category: r.category, subcategory: r.subcategory ?? null, address: r.address ?? null,
     landmark: r.landmark ?? null, district: r.district ?? null, lat: numOrNull(r.lat), lon: numOrNull(r.lon),
@@ -527,6 +543,7 @@ function bizOut(r: Row, assignedName: string | null, distance: unknown): Row {
     assigned_name: r.assigned_to === null || r.assigned_to === undefined ? null : assignedName ?? `ID ${r.assigned_to}`,
     assigned_at: r.assigned_at ?? null, added_by: numOrNull(r.added_by), notes: r.notes ?? null,
     last_activity_at: r.last_activity_at ?? null, created_at: r.created_at ?? null, updated_at: r.updated_at ?? null,
+    ad_last_at: r.ad_last_at ?? null, ads: adsOut(r.ads, adsMax),
     distance_m: distance === null || distance === undefined ? null : Math.round(Number(distance)),
   };
 }
@@ -861,6 +878,12 @@ async function aLocation(me: Me, b: Row): Promise<Row> {
 }
 
 // 7.4 businesses, 7.5 map_points — b2b_list_businesses does visibility, filters and sorts.
+// Blogger ads: ad_days 1–365 = the newest ad is at most that many days old; advertised:true is short for 30.
+// ad_days wins when both are sent.
+function adDaysOf(b: Row): number | null {
+  if (b.ad_days !== null && b.ad_days !== undefined) return int(b.ad_days, "ad_days", 1, 365);
+  return bool(b.advertised) ? 30 : null;
+}
 function listFilters(me: Me, b: Row): Row {
   let q: string | null = null;
   if (b.q !== null && b.q !== undefined) {
@@ -877,6 +900,7 @@ function listFilters(me: Me, b: Row): Row {
     p_mine: bool(b.mine), p_free: bool(b.free),
     p_assigned_to: isOwner(me) && b.assigned_to !== null && b.assigned_to !== undefined ? int(b.assigned_to, "assigned_to", 1, MAX_ID) : null,
     p_has_phone: bool(b.has_phone),
+    p_ad_days: adDaysOf(b),
   };
 }
 async function listBusinesses(args: Row, limit: number, offset = 0): Promise<Row[]> {
@@ -903,7 +927,7 @@ async function aBusinesses(me: Me, b: Row): Promise<Row> {
     const first = await listBusinesses(args, 1, 0);
     total = first.length ? Number(first[0].total_count) : 0;
   }
-  return { items: rows.map((r) => bizFor(me, bizOut(r, r.assigned_name ?? null, r.distance_m))), total, limit, offset };
+  return { items: rows.map((r) => bizFor(me, bizOut(r, r.assigned_name ?? null, r.distance_m, LIST_ADS))), total, limit, offset };
 }
 async function aMapPoints(me: Me, b: Row): Promise<Row> {
   const f = listFilters(me, b);
@@ -913,7 +937,7 @@ async function aMapPoints(me: Me, b: Row): Promise<Row> {
   const points = rows.map((r) => ({
     id: Number(r.id), lat: Number(r.lat), lon: Number(r.lon), name: r.name, category: r.category, score: Number(r.score) || 0, status: r.status,
     assigned: r.assigned_to === null || r.assigned_to === undefined ? "free" : Number(r.assigned_to) === me.id ? "me" : "other",
-    approx: r.geo_precision !== "exact", phone: r.phone ?? null,
+    approx: r.geo_precision !== "exact", phone: r.phone ?? null, ad_last_at: r.ad_last_at ?? null,
   }));
   return { points, total, capped: total > limit };
 }
