@@ -1,6 +1,7 @@
 /* SUPER AYIQ B2B — the driver-manager's work panel (Telegram Mini App, no build step).
    Contract: docs/API.md (POST <fn>/api/<action>, header x-telegram-init-data). Texts: i18n.js (uz default + ru).
-   Local preview on made-up data: ?mock (manager), ?mock=owner, ?mock=empty (+ &lang=ru, &theme=dark, &screen=<name>). */
+   Local preview on made-up data: ?mock (manager), ?mock=owner, ?mock=operator (manager with the basket right), ?mock=empty
+   (+ &lang=ru, &theme=dark, &screen=<name>). The visit basket «Savat»: docs/BASKET_CONTRACT.md. */
 (() => {
   'use strict';
   const I = window.B2B_I18N;
@@ -11,7 +12,7 @@
   const MOCK = Q.has('mock');
   const MOCK_AS = (Q.get('mock') || '').toLowerCase();
   const SCREEN = Q.get('screen') || '';
-  const VERSION = '1.2.0';
+  const VERSION = '1.3.0';
   const API = 'https://uzivivmrixstxjvzkksz.supabase.co/functions/v1/b2b-bot/api/';
   // Leaflet 1.9.4 dist files with the SRI hashes published on leafletjs.com; the cdnjs fallback serves the same files
   const LEAFLET = {
@@ -299,6 +300,8 @@
     window.open(url, '_blank', 'noopener');
   }
   const yandexRoute = (b) => `https://yandex.uz/maps/?rtext=~${b.lat},${b.lon}&rtt=auto`;
+  // several stops in the given order; the leading "~" (an empty first point) = from where the driver is now
+  const yandexRouteMany = (list) => `https://yandex.uz/maps/?rtext=~${list.map((b) => `${b.lat},${b.lon}`).join('~')}&rtt=auto`;
   const yandexPin = (b) => `https://yandex.uz/maps/?pt=${b.lon},${b.lat}&z=17&l=map`;
   const googleRoute = (b) => `https://www.google.com/maps/dir/?api=1&destination=${b.lat},${b.lon}`;
 
@@ -484,6 +487,13 @@
     }
     return S.geo;
   }
+  // Telegram asks only once; after a refusal the permission lives in the bot's settings (true = they were opened)
+  function geoSettings() {
+    const LM = IN_TG && tg.LocationManager;
+    if (!(LM && LM.isInited && LM.isAccessRequested && !LM.isAccessGranted)) return false;
+    try { LM.openSettings(); } catch (x) { /* old client */ }
+    return true;
+  }
   const center = () => (S.settings && S.settings.center) || CENTER;
 
   // ---------- Leaflet (loaded on first use) ----------
@@ -522,9 +532,10 @@
   const TABS = [['biz', 'list', 'tab_biz'], ['map', 'map', 'tab_map'], ['meet', 'cal', 'tab_meet'], ['deals', 'wallet', 'tab_deals'], ['prof', 'user', 'tab_prof']];
   function renderTabs() {
     const c = S.counts || {};
-    const badge = { meet: c.needs_result || 0, prof: isOwner() ? c.pending_managers || 0 : 0 };
+    const badge = { biz: c.basket || 0, meet: c.needs_result || 0, prof: isOwner() ? c.pending_managers || 0 : 0 };
     $('tabRow').innerHTML = TABS.map((x) => `<button type="button" data-tab="${x[0]}" class="${S.tab === x[0] ? 'on' : ''}" aria-label="${esc(tr(x[2]))}">${ic(x[1], 22)}<span>${esc(tr(x[2]))}</span>${badge[x[0]] ? `<i>${badge[x[0]]}</i>` : ''}</button>`).join('');
     $('tabs').hidden = false;
+    drawBasketBar(); // the counts changed: the basket bar on Bizneslar follows the badge
   }
   $('tabRow').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) setTab(b.dataset.tab); });
   function setTab(tab, silent) {
@@ -606,9 +617,10 @@
     if (!el.dataset.built) {
       el.dataset.built = '1';
       el.innerHTML = `
-        ${MOCK ? `<div class="mockbar">${esc(tr('mock_bar'))} · ${esc(tr(MOCK_AS === 'owner' ? 'mock_owner' : MOCK_AS === 'empty' ? 'mock_empty' : 'mock_manager'))}</div>` : ''}
+        ${MOCK ? `<div class="mockbar">${esc(tr('mock_bar'))} · ${esc(tr(MOCK_AS === 'owner' ? 'mock_owner' : MOCK_AS === 'empty' ? 'mock_empty' : MOCK_AS === 'operator' ? 'mock_operator' : 'mock_manager'))}</div>` : ''}
         <div class="bhead"><div><h1 class="h1">${esc(tr('biz_title'))}</h1><span class="sub" id="bizTotal">&nbsp;</span></div>
           <button class="btn coral sm" type="button" id="bizAdd">${ic('plus', 18)} ${esc(tr('biz_add'))}</button></div>
+        <div id="bizBasket"></div>
         <div class="stick" id="bizStick">
           <div class="search"><label class="sbox">${ic('search', 18)}<input type="search" id="bizQ" enterkeyhint="search" autocomplete="off" placeholder="${esc(tr('search_ph'))}" aria-label="${esc(tr('search_ph'))}"><button class="clr" type="button" id="bizQx" aria-label="${esc(tr('search_clear'))}" hidden>${ic('close', 16)}</button></label>
             <button class="iconbtn" type="button" id="bizFilt" aria-label="${esc(tr('filters'))}">${ic('filter', 20)}<span class="dot" id="bizFiltN" hidden></span></button></div>
@@ -629,15 +641,13 @@
       $('bizQx').addEventListener('click', () => { q.value = ''; $('bizQx').hidden = true; if (S.f.q) { S.f.q = ''; filtersChanged(); } });
       $('bizFilt').addEventListener('click', openFilters);
       $('bizAdd').addEventListener('click', () => openBizForm(null));
+      $('bizBasket').addEventListener('click', (e) => { if (e.target.closest('#bizBasketBtn')) { haptic('light'); openBasket(); } });
       $('bizChips').addEventListener('click', (e) => { const b = e.target.closest('[data-q]'); if (b) onQuickChip(b.dataset.q); });
       $('bizList').addEventListener('click', onListClick);
       $('bizNote').addEventListener('click', (e) => {
         if (e.target.closest('#callLog')) { logCall(); return; }
         if (e.target.closest('#callSkip')) { S.callLog = null; renderListPart(); return; }
-        if (!e.target.closest('#geoAsk')) return;
-        const LM = IN_TG && tg.LocationManager;
-        // Telegram asks only once; after a refusal the permission lives in the bot's settings
-        if (LM && LM.isInited && LM.isAccessRequested && !LM.isAccessGranted) { try { LM.openSettings(); } catch (x) { /* old client */ } return; }
+        if (!e.target.closest('#geoAsk') || geoSettings()) return;
         S.geo = null; chooseSort('near');
       });
       $('bizMore').addEventListener('click', (e) => { if (e.target.closest('#bizMoreBtn')) loadList(false); if (e.target.closest('#bizRetry')) loadList(true); });
@@ -653,6 +663,7 @@
   }
   function renderBizChrome() {
     if (!$('bizChips')) return;
+    drawBasketBar();
     $('bizChips').innerHTML = quickChips(true);
     const n = activeFilterCount();
     $('bizFiltN').hidden = !n; $('bizFiltN').textContent = n;
@@ -899,6 +910,8 @@
   // ===================================================================
   // Business card (sheet)
   // ===================================================================
+  // opts.then(business) after the first draw; opts.onChange() after every action taken in the sheet (the basket list
+  // under it reloads)
   async function openBusiness(id, opts) {
     opts = opts || {};
     const sh = sheet(tr('loading'), `<div class="skc"><div class="sk" style="height:52px;width:60%"></div><div class="sk" style="height:12px"></div><div class="sk" style="height:12px;width:80%"></div></div>${skel(1)}`);
@@ -916,6 +929,7 @@
       const nd = await load();
       if (nd && S.sheets.includes(sh)) { d = nd; patchBiz(d.business); draw(); }
       refreshMe();
+      if (opts.onChange) opts.onChange();
     };
     const draw = () => {
       if (mini) { try { mini.remove(); } catch (e) { /* ignore */ } mini = null; }
@@ -959,6 +973,15 @@
       if (holds) acts.push(['status', 'flag', tr('b_status'), 'light']);
       acts.push(['note', 'note', tr('b_note'), 'light']);
       if (holds) acts.push(['edit', 'edit', tr('b_edit'), 'light']);
+      // the visit basket (BASKET_CONTRACT §3.6): the active item, shown to a planner and to its manager (null for others);
+      // the contract puts it next to `business` in the response — read inside the business object too, to be safe
+      const bk = d.basket !== undefined ? d.basket : b.basket || null;
+      const planner = isPlanner(), bkMine = !!bk && bk.manager_id === S.me.tg_id;
+      const bkHtml = bk ? `<div class="box soft"><div><b>${esc(bkMine ? tr('bk_in_mine') : tr('bk_in', { name: bk.manager_name || '' }))}</b>
+          ${bk.note ? `<p style="color:var(--ink2);white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px">📝 ${esc(bk.note)}</p>` : ''}
+          <p style="margin-top:2px">${esc(bk.added_by_name ? tr('bk_added_by', { name: bk.added_by_name, when: fmtWhen(bk.created_at) }) : fmtWhen(bk.created_at))}</p></div>
+          ${bkMine || planner ? `<div class="btns">${bkMine ? `<button class="btn sm good" type="button" id="bsBkDone">${esc(tr('bk_done'))}</button>` : ''}${planner ? `<button class="btn sm danger" type="button" id="bsBkRm">${esc(tr('bk_remove'))}</button>` : ''}</div>` : ''}</div>`
+        : planner && b.status !== 'yopiq' ? `<button class="btn line" type="button" id="bsBkAdd">${esc(tr('bk_add'))}</button>` : '';
       sh.body.innerHTML = `
         <div class="bs-head"><span class="emo">${catEmoji(b.category)}</span><div class="grow"><div class="tags">${statusTag(b.status)}${assignTag(b)}${b.distance_m != null ? `<span class="tag">📍 ${esc(fmtDist(b.distance_m))}</span>` : ''}</div>
           ${b.fresh_at ? `<div class="fresh ${hot ? 'hot' : ''}" style="margin-top:6px">${hot ? `<span class="newb" title="${esc(tr('fresh_new'))}">🔥</span> ` : ''}${esc(freshText(b))}</div>` : ''}</div></div>
@@ -970,6 +993,7 @@
           ${b.phone ? `<button class="iconbtn" type="button" id="bsCopy" aria-label="${esc(tr('copy'))}" style="width:48px;height:48px">${ic('copy', 18)}</button>` : ''}
         </div>
         ${adSection(b)}
+        ${bkHtml}
         <div class="actgrid">${acts.map((a) => `<button class="btn ${a[3]}" type="button" data-act="${a[0]}">${ic(a[1])}<span>${esc(a[2])}</span></button>`).join('')}</div>
         ${free && !owner ? `<p class="hint">${esc(tr('b_free_hint'))}</p>` : ''}
         <div class="box"><div class="kv">${kv.map((r) => `<div><span>${esc(r[0])}</span><b>${r[1]}</b></div>`).join('')}</div></div>
@@ -983,6 +1007,9 @@
       if (q('#bsYa')) q('#bsYa').addEventListener('click', () => goRoute(b));
       if (q('#bsYaPin')) q('#bsYaPin').addEventListener('click', () => openLink(yandexPin(b)));
       if (q('#bsGo')) q('#bsGo').addEventListener('click', () => openLink(googleRoute(b)));
+      if (q('#bsBkAdd')) q('#bsBkAdd').addEventListener('click', () => openBasketAdd(b, reload));
+      if (q('#bsBkDone')) q('#bsBkDone').addEventListener('click', async (e) => { const r = await busy(e.currentTarget, () => api('basket_done', { id: bk.id })); if (!r) return; haptic('success'); toast(tr(r.already ? 'bk_done_already' : 'bk_done_ok')); reload(); });
+      if (q('#bsBkRm')) q('#bsBkRm').addEventListener('click', async (e) => { const r = await busy(e.currentTarget, () => api('basket_remove', { id: bk.id })); if (!r) return; haptic('success'); toast(tr(r.already ? 'bk_rm_already' : 'bk_removed')); reload(); });
       if (q('#bsMap')) {
         loadLeaflet().then((LF) => {
           const el = q('#bsMap');
@@ -1272,6 +1299,184 @@
     if (q('#dOpen')) q('#dOpen').addEventListener('click', () => { closeSheet(sh); openBusiness(e.duplicate_id); });
     if (q('#dForce')) q('#dForce').addEventListener('click', () => { closeSheet(sh); force(); });
     if (q('#dOk')) q('#dOk').addEventListener('click', () => closeSheet(sh));
+  }
+
+  // ===================================================================
+  // Savat — the visit basket (docs/BASKET_CONTRACT.md §4): the owner or an operator (manager with can_plan, together
+  // "planners") puts businesses into a manager's basket; he drives through it nearest first, and a visit or
+  // «✓ Bajarildi» closes the item
+  // ===================================================================
+  // the server knows baskets (me.counts.basket is there): against an older function none of the basket UI is drawn
+  const basketOn = () => !!S.counts && typeof S.counts.basket === 'number';
+  const isPlanner = () => basketOn() && (isOwner() || !!(S.me && S.me.can_plan));
+  const SPIN = '<div class="spin" style="margin:20px auto"></div>';
+  // the wide coral bar above the search on Bizneslar: the caller's own active items
+  function drawBasketBar() {
+    const el = $('bizBasket');
+    if (!el) return;
+    const n = basketOn() ? S.counts.basket : 0;
+    el.innerHTML = n > 0 ? `<button class="btn coral bkbar" type="button" id="bizBasketBtn"><span>🧺 ${esc(tr('bk_word'))} · ${n}</span>${ic('chev', 18)}</button>` : '';
+  }
+  // The basket sheet: the caller's own or (planner) any manager's. The server sorts: nearest first when the app sends its
+  // location (own basket only: another manager's is not driven from here), else in the order added; the app keeps the
+  // items without coordinates last either way. Planner: «Olib tashlash»; the basket's manager: «✓ Bajarildi»; both for
+  // a planner's own basket.
+  async function openBasket(mid, after) {
+    const planner = isPlanner();
+    const target = planner && mid ? mid : S.me.tg_id;
+    const own = target === S.me.tg_id;
+    const sh = sheet('🧺 ' + tr('bk_word'), SPIN);
+    let items = [], name = '', near = false, seq = 0;
+    const has = (k) => !!k.business && k.business.lat != null;
+    const syncCount = () => { if (own && basketOn() && items.length < 200 && S.counts.basket !== items.length) { S.counts.basket = items.length; renderTabs(); } };
+    const load = async () => {
+      const s = ++seq;
+      const p = own ? (await Promise.race([getLocation(false).catch(() => null), sleep(1500)])) || S.geo : null;
+      const body = planner ? { manager_id: target } : {};
+      if (p) { body.lat = +p.lat.toFixed(6); body.lon = +p.lon.toFixed(6); }
+      let r;
+      try { r = await api('basket', body); } catch (e) {
+        if (s !== seq || !S.sheets.includes(sh)) return;
+        if (items.length) toast(errText(e)); else sh.body.innerHTML = errBox('bkRetry');
+        return;
+      }
+      if (s !== seq || !S.sheets.includes(sh)) return;
+      const all = (r.items || []).filter((k) => k && k.business);
+      items = all.filter(has).concat(all.filter((k) => !has(k)));
+      near = !!p;
+      const dv = (r.drivers || []).find((x) => x.tg_id === target);
+      if (dv) name = dispName(dv);
+      syncCount();
+      draw();
+    };
+    const row = (k) => {
+      const b = k.business;
+      const place = [b.address, b.landmark].filter(Boolean).map((x) => esc(uzq(x))).concat(b.district ? [esc(distLabel(b.district))] : []).join(' · ');
+      const where = b.lat == null ? `<span class="approx">${esc(tr('bk_no_addr'))}</span>`
+        : `${b.distance_m != null ? `<b>${esc(fmtDist(b.distance_m))}</b>` : ''}${b.geo_precision !== 'exact' ? ` <span class="approx">${esc(tr('approx'))}</span>` : ''}`;
+      return `<article class="bc" data-bk="${k.id}">
+        <div class="bc-top"><span class="emo" aria-hidden="true">${catEmoji(b.category)}</span>
+          <div class="bc-t"><span class="bc-name">${esc(uzq(b.name))}</span>${adFresh(b) ? `<div class="bc-sub"><span class="tag coral">📣 ${esc(tr('ad_badge'))}</span></div>` : ''}</div></div>
+        ${place || where ? `<div class="addr">${ic('pin')}<span>${place}${place && where ? ' · ' : ''}${where}</span></div>` : ''}
+        ${k.note ? `<div class="why" style="white-space:pre-wrap;overflow-wrap:anywhere">📝 ${esc(k.note)}</div>` : ''}
+        <div class="bc-act bk-act">${has(k) ? `<button class="btn sm light" type="button" data-bkgo="${k.id}">${ic('route', 17)} ${esc(tr('bk_go'))}</button>` : ''}${own ? `<button class="btn sm good" type="button" data-bkdone="${k.id}">${esc(tr('bk_done'))}</button>` : ''}${planner ? `<button class="btn sm danger" type="button" data-bkrm="${k.id}">${esc(tr('bk_remove'))}</button>` : ''}</div>
+      </article>`;
+    };
+    const draw = () => {
+      sh.setTitle(`🧺 ${own ? tr('bk_word') : name || tr('bk_word')}${items.length ? ' · ' + items.length : ''}`);
+      if (!items.length) { sh.body.innerHTML = emptyBox(tr('bk_empty_t'), tr(planner ? 'bk_empty_plan' : 'bk_empty_s')); return; }
+      const pts = items.filter(has).length;
+      sh.body.innerHTML = `${pts ? `<button class="btn coral" type="button" id="bkRoute">${esc(tr('bk_route'))}</button>` : ''}
+        ${pts > 10 ? `<p class="hint">${esc(tr('bk_route_10'))}</p>` : ''}
+        ${!own ? '' : near ? `<p class="hint">📍 ${esc(tr('bk_near'))}</p>` : `<p class="note" style="margin:0">📍 ${esc(tr('bk_no_geo'))} <button class="btn light sm" type="button" id="bkGeo">${esc(tr('bk_geo'))}</button></p>`}
+        <div class="cards" style="margin-top:0">${items.map(row).join('')}</div>`;
+    };
+    // the item leaves the list at once; the server's own count follows (refreshMe)
+    const drop = (k) => { items = items.filter((x) => x.id !== k.id); syncCount(); draw(); refreshMe(); if (after) after(); };
+    sh.body.addEventListener('click', async (e) => {
+      const get = (v) => items.find((k) => k.id === Number(v));
+      if (e.target.closest('#bkRetry')) { sh.body.innerHTML = SPIN; load(); return; }
+      if (e.target.closest('#bkGeo')) {
+        if (geoSettings()) return;
+        S.geo = null;
+        if (await getLocation(true)) load(); else { haptic('error'); toast(tr('fl_loc_fail')); }
+        return;
+      }
+      if (e.target.closest('#bkRoute')) { // up to 10 stops with coordinates, in list order
+        const pts = items.filter(has).map((k) => k.business).slice(0, 10);
+        if (!pts.length) return;
+        haptic('light');
+        if (pts.some((b) => b.geo_precision === 'district' || b.geo_precision === 'city')) toast(tr('route_approx'), null, 5000);
+        openLink(yandexRouteMany(pts));
+        return;
+      }
+      const go = e.target.closest('[data-bkgo]');
+      if (go) { const k = get(go.dataset.bkgo); if (k) goRoute(k.business); return; }
+      const dn = e.target.closest('[data-bkdone]');
+      if (dn) {
+        const k = get(dn.dataset.bkdone);
+        const r = k && await busy(dn, () => api('basket_done', { id: k.id }));
+        if (!r) return;
+        haptic('success'); drop(k);
+        // the natural next step after a stop: its visit result (a visit would also have closed the item by itself)
+        toast(tr(r.already ? 'bk_done_already' : 'bk_done_ok'), r.already ? null : { label: tr('b_visit'), fn: () => openVisit(k.business, 'tashrif', null) });
+        return;
+      }
+      const rm = e.target.closest('[data-bkrm]');
+      if (rm) {
+        const k = get(rm.dataset.bkrm);
+        const r = k && await busy(rm, () => api('basket_remove', { id: k.id }));
+        if (!r) return;
+        haptic('success'); drop(k);
+        toast(tr(r.already ? 'bk_rm_already' : 'bk_removed'));
+        return;
+      }
+      const card = e.target.closest('[data-bk]');
+      const k = card && get(card.dataset.bk);
+      if (!k) return;
+      // an operator keeps a manager's visibility (API §15): another driver's business would only answer not_yours
+      if (!own && !isOwner()) { toast(tr('err_not_yours')); return; }
+      openBusiness(k.business_id, { onChange: load });
+    });
+    load();
+  }
+  // the planner's «🧺 Savatga» in the business sheet: whose basket (the faol managers with their waiting items) + a note
+  const BK_RESULT = { added: 'bk_r_added', moved: 'bk_r_moved', already: 'bk_r_already', assigned_other: 'bk_r_other', closed: 'bk_r_closed', not_found: 'err_not_found' };
+  async function openBasketAdd(b, after) {
+    const sh = sheet(tr('bk_pick_title'), SPIN);
+    let list;
+    try { list = (await api('basket', {})).drivers || []; } catch (e) { haptic('error'); toast(errText(e)); closeSheet(sh); return; }
+    if (!S.sheets.includes(sh)) return;
+    let pick = list.some((m) => m.tg_id === b.assigned_to) ? b.assigned_to : null;
+    sh.body.innerHTML = `<p class="muted" style="margin:0">${catEmoji(b.category)} <b style="color:var(--ink)">${esc(uzq(b.name))}</b></p>
+      ${list.length ? `<div class="radios" id="bkPick">${list.map((m) => `<button type="button" data-m="${m.tg_id}" class="${pick === m.tg_id ? 'on' : ''}"><span>${esc(dispName(m))}${m.tg_id === S.me.tg_id ? ` (${esc(tr('you'))})` : ''} <small class="muted">· ${esc(tr('bk_waiting', { n: m.waiting || 0 }))}</small></span>${pick === m.tg_id ? ic('check', 18) : ''}</button>`).join('')}</div>` : `<p class="hint">${esc(tr('a_none'))}</p>`}
+      <p class="hint">${esc(tr(isOwner() ? 'bk_hint_owner' : 'bk_hint_op'))}</p>
+      <textarea class="in" id="bkNote" maxlength="300" placeholder="${esc(tr('bk_note_ph'))}"></textarea>
+      <button class="btn coral" type="button" id="bkSave">${esc(tr('bk_submit'))}</button>`;
+    const q = (s) => sh.body.querySelector(s);
+    if (q('#bkPick')) {
+      q('#bkPick').addEventListener('click', (e) => {
+        const x = e.target.closest('[data-m]'); if (!x) return;
+        pick = Number(x.dataset.m); haptic('select');
+        sh.body.querySelectorAll('#bkPick button').forEach((y) => { y.classList.toggle('on', y === x); const c = y.querySelector('svg'); if (c) c.remove(); });
+        x.insertAdjacentHTML('beforeend', ic('check', 18));
+      });
+    }
+    q('#bkSave').addEventListener('click', async (e) => {
+      if (!pick) { haptic('error'); toast(tr('bk_need_driver')); return; }
+      const body = { manager_id: pick, business_ids: [b.id] };
+      const note = q('#bkNote').value.trim();
+      if (note) body.note = note;
+      const r = await busy(e.currentTarget, () => api('basket_add', body));
+      if (!r) return;
+      const code = ((r.results || [])[0] || {}).result;
+      const ok = code === 'added' || code === 'moved' || code === 'already';
+      haptic(ok ? 'success' : 'warning');
+      toast(tr(BK_RESULT[code] || 'err_generic', { name: dispName(list.find((m) => m.tg_id === pick)) }), null, ok ? 0 : 5000);
+      if (code === 'assigned_other') return; // the sheet stays: another manager (an operator: himself) can still be picked
+      closeSheet(sh);
+      after(r);
+    });
+  }
+  // Profil → «🧺 Savatlar» (planners): every faol manager with his waiting items → his basket sheet
+  function openDrivers() {
+    const sh = sheet('🧺 ' + tr('bk_list'), SPIN);
+    let seq = 0;
+    const load = async () => {
+      const s = ++seq;
+      let r;
+      try { r = await api('basket', {}); } catch (e) { if (s === seq && S.sheets.includes(sh)) sh.body.innerHTML = errBox('bkdRetry'); return; }
+      if (s !== seq || !S.sheets.includes(sh)) return;
+      const list = r.drivers || [];
+      sh.body.innerHTML = list.length ? `<div class="box" style="padding-top:2px;padding-bottom:2px">${list.map((m) => `<button class="mrow" type="button" data-drv="${m.tg_id}"><span class="ava s">${esc(initial(dispName(m)))}</span><span class="t"><b>${esc(dispName(m))}${m.tg_id === S.me.tg_id ? ` (${esc(tr('you'))})` : ''}</b><small>${esc(tr('bk_drv_line', { n: m.waiting || 0, d: m.done_today || 0 }))}</small></span>${m.waiting ? `<span class="tag coral">🧺 ${m.waiting}</span>` : ''}${ic('chev', 18)}</button>`).join('')}</div>`
+        : emptyBox(tr('a_none'), '');
+    };
+    sh.body.addEventListener('click', (e) => {
+      if (e.target.closest('#bkdRetry')) { sh.body.innerHTML = SPIN; load(); return; }
+      const x = e.target.closest('[data-drv]');
+      if (x) openBasket(Number(x.dataset.drv), load);
+    });
+    load();
   }
 
   // ===================================================================
@@ -1884,8 +2089,10 @@
   // Profil
   // ===================================================================
   function renderProf() {
-    const el = $('v-prof'), me = S.me, owner = isOwner();
+    const el = $('v-prof'), me = S.me, owner = isOwner(), planner = isPlanner();
     const pending = (S.counts && S.counts.pending_managers) || 0;
+    // «🧺 Savatlar» for planners: in the owner's tools, or a box of its own for an operator
+    const bkRow = planner ? `<button class="mrow" type="button" id="pBasket"><span class="ii" style="font-size:20px" aria-hidden="true">🧺</span><span class="t"><b>${esc(tr('bk_list'))}</b><small>${esc(tr('bk_list_s'))}</small></span>${ic('chev', 18)}</button>` : '';
     el.innerHTML = `
       <div class="vstack">
         <div class="me"><div class="ava">${esc(initial(dispName(me)))}</div><div class="grow"><b>${esc(dispName(me))}</b>
@@ -1894,9 +2101,10 @@
         <div class="seg" id="pSeg">${['today', 'week', 'month'].map((p) => `<button type="button" data-p="${p}" class="${S.prof.period === p ? 'on' : ''}">${esc(tr('per_' + p))}</button>`).join('')}</div>
         <div id="pStats">${S.prof.stats ? '' : '<div class="tiles t3">' + '<div class="sk" style="height:62px;border-radius:16px"></div>'.repeat(6) + '</div>'}</div>
         ${owner ? `<div class="box"><h3>${esc(tr('owner_tools'))}</h3><div>
+          ${bkRow}
           <button class="mrow" type="button" id="pMgrs"><span class="ii">${ic('users')}</span><span class="t"><b>${esc(tr('o_managers'))}</b><small>${esc(tr('o_managers_s'))}</small></span>${pending ? `<span class="tag coral">${esc(tr('o_pending', { n: pending }))}</span>` : ''}${ic('chev', 18)}</button>
           <button class="mrow" type="button" id="pSet"><span class="ii">${ic('gear')}</span><span class="t"><b>${esc(tr('o_settings'))}</b><small>${esc(tr('o_settings_s'))}</small></span>${ic('chev', 18)}</button>
-        </div></div><div id="pTeam"></div>` : ''}
+        </div></div><div id="pTeam"></div>` : planner ? `<div class="box"><h3>${esc(tr('op_tools'))}</h3><div>${bkRow}</div></div>` : ''}
         <div class="box"><h3>${ic('globe', 18).replace('class="ic"', 'class="ic" style="display:inline-block;vertical-align:-4px;margin-right:6px"')}${esc(tr('lang_title'))}</h3>
           <div class="seg" id="pLang"><button type="button" data-l="uz" class="${LANG === 'uz' ? 'on' : ''}">O‘zbekcha</button><button type="button" data-l="ru" class="${LANG === 'ru' ? 'on' : ''}">Русский</button></div></div>
         <div class="box"><h3>📍 ${esc(tr('loc_title'))}</h3><p>${esc(tr('loc_notice'))}</p><p>${esc(tr('loc_notice_s'))}</p></div>
@@ -1907,6 +2115,7 @@
     $('pSeg').addEventListener('click', (e) => { const b = e.target.closest('[data-p]'); if (!b) return; S.prof.period = b.dataset.p; haptic('select'); el.querySelectorAll('#pSeg button').forEach((x) => x.classList.toggle('on', x === b)); drawStats(); });
     $('pLang').addEventListener('click', (e) => { const b = e.target.closest('[data-l]'); if (b && b.dataset.l !== LANG) setLang(b.dataset.l); });
     if (owner) { $('pMgrs').addEventListener('click', () => openManagers()); $('pSet').addEventListener('click', () => openSettings()); }
+    if (planner) $('pBasket').addEventListener('click', () => openDrivers());
     if (S.prof.stats) drawStats();
     loadStats();
   }
@@ -1961,7 +2170,7 @@
       const contact = [m.username ? '@' + esc(m.username) : '', m.phone ? esc(fmtPhone(m.phone)) : ''].filter(Boolean);
       return `<div class="mgr" data-id="${m.tg_id}"><div class="top"><div class="ava s">${esc(initial(dispName(m)))}</div><div class="t"><b>${esc(dispName(m))}${self ? ` (${esc(tr('you'))})` : ''}</b>
         <small>${contact.length ? contact.join(' · ') : 'ID ' + m.tg_id}</small>
-        <small>${own ? esc(tr('mg_owner')) + ' · ' : ''}${esc(tr('mg_info', { n: m.assigned_count, d: m.open_deals }))} · ${esc(pctTxt(m.commission_pct))}%${m.last_seen_at ? ' · ' + esc(tr('mg_seen', { when: fmtShort(m.last_seen_at) })) : ''}</small></div>${mgrTag(m.status)}</div>
+        <small>${own ? esc(tr('mg_owner')) + ' · ' : m.can_plan && basketOn() ? '🧺 ' + esc(tr('mg_operator')) + ' · ' : ''}${esc(tr('mg_info', { n: m.assigned_count, d: m.open_deals }))} · ${esc(pctTxt(m.commission_pct))}%${m.last_seen_at ? ' · ' + esc(tr('mg_seen', { when: fmtShort(m.last_seen_at) })) : ''}</small></div>${mgrTag(m.status)}</div>
         <div class="btns">${m.status === 'kutilmoqda' ? `<button class="btn sm good" type="button" data-a="approve">${ic('check', 16)} ${esc(tr('mg_approve'))}</button><button class="btn sm danger" type="button" data-a="reject">${esc(tr('mg_reject'))}</button>`
           // Block is offered for every row but one's own: whether an 'owner' row is still a current owner only the
           // server knows (tg_chatlar); a current owner gets 409 is_owner, a former one is blocked (API §7.24)
@@ -1996,15 +2205,21 @@
     sh.body.querySelector('#bYes').addEventListener('click', () => { const rel = sh.body.querySelector('#bRel').checked; closeSheet(sh); go({ status: 'bloklangan', release: rel }); });
   }
   function openManagerEdit(m, after) {
+    // the operator right (BASKET_CONTRACT §2): fills the managers' baskets; an owner row always has it
+    const plan = basketOn() && m.role !== 'owner';
     const sh = sheet(dispName(m), `<label class="f">${esc(tr('mg_name'))}<input class="in" id="eName" maxlength="80" value="${esc(m.name || '')}"></label>
       <label class="f">${esc(tr('mg_pct'))}<input class="in" id="ePct" inputmode="decimal" maxlength="6" value="${esc(pctTxt(m.commission_pct))}"></label>
       <p class="hint">${esc(tr('mg_pct_hint'))}</p>
+      ${plan ? `<label class="toggle"><span>🧺 ${esc(tr('mg_plan'))}</span><input type="checkbox" id="ePlan" ${m.can_plan ? 'checked' : ''}></label>` : ''}
       <button class="btn coral" type="button" id="eSave">${esc(tr('save'))}</button>`);
     sh.body.querySelector('#eSave').addEventListener('click', async (e) => {
       const pct = Number(String(sh.body.querySelector('#ePct').value).replace(',', '.'));
       if (!Number.isFinite(pct) || pct < 0 || pct > 50) { haptic('error'); toast(tr('mg_pct_bad')); return; }
       const name = sh.body.querySelector('#eName').value.trim();
-      const r = await busy(e.currentTarget, () => api('manager_save', { tg_id: m.tg_id, commission_pct: Math.round(pct * 100) / 100, name: name || null }));
+      const body = { tg_id: m.tg_id, commission_pct: Math.round(pct * 100) / 100, name: name || null };
+      const pl = sh.body.querySelector('#ePlan');
+      if (pl && pl.checked !== !!m.can_plan) body.can_plan = pl.checked; // sent only when changed
+      const r = await busy(e.currentTarget, () => api('manager_save', body));
       if (!r) return;
       haptic('success'); closeSheet(sh); toast(tr('mg_saved'));
       if (r.manager.tg_id === S.me.tg_id) refreshMe();
@@ -2083,7 +2298,7 @@
     $('bootText').textContent = tr('boot_open');
     if (!IN_TG && !MOCK) { stopScreen('boot_tg_title', 'boot_tg_text'); return; }
     if (MOCK) {
-      try { await loadScript('mock.js?v=3'); } catch (e) { stopScreen('boot_conn_title', 'err_network'); return; }
+      try { await loadScript('mock.js?v=4'); } catch (e) { stopScreen('boot_conn_title', 'err_network'); return; }
       M = window.B2BMock.create(MOCK_AS, { offline: Q.has('offline'), lang: LANG });
       window.__b2b = { mock: M, state: S, offline(v) { M.offline = !!v; window.dispatchEvent(new Event(v ? 'offline' : 'online')); } };
     }
@@ -2115,16 +2330,18 @@
     // a quiet location fix (no prompt) so distances show; the first list waits for it at most 1.5 s.
     // It is NOT sent to the server (API §7.3): only the driver's own location actions are.
     await Promise.race([getLocation(false).catch(() => null), sleep(1500)]);
-    // deep links (API §11): ?tab=…&business|meeting|deal=<id>; removed after use
+    // deep links (API §11): ?tab=…&business|meeting|deal=<id>, and &basket=1 (the caller's own basket, BASKET_CONTRACT
+    // §3.8: the bot's «added to your basket» message); removed after use
     const tabParam = Q.get('tab');
     const TAB_OF = { businesses: 'biz', map: 'map', meetings: 'meet', deals: 'deals', profile: 'prof', managers: 'prof' };
     setTab(TAB_OF[tabParam] || 'biz', true);
     if (tabParam === 'managers' && isOwner()) openManagers();
-    const bid = Q.get('business'), mid = Q.get('meeting'), did = Q.get('deal');
+    const bid = Q.get('business'), mid = Q.get('meeting'), did = Q.get('deal'), bkt = Q.get('basket');
     if (isId(bid)) openBusiness(Number(bid));
     else if (isId(mid)) openMeeting(Number(mid), null, () => { if (S.tab === 'meet') loadMeet(); });
     else if (isId(did)) openDeal(Number(did), null, () => { if (S.tab === 'deals') loadDeals(); });
-    if (tabParam || bid || mid || did) {
+    else if (bkt === '1') openBasket();
+    if (tabParam || bid || mid || did || bkt) {
       const keep = new URLSearchParams();
       ['mock', 'theme', 'lang', 'screen'].forEach((k) => { if (Q.has(k)) keep.set(k, Q.get(k)); });
       const qs = keep.toString().replace(/=(&|$)/g, '$1');

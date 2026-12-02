@@ -1,7 +1,9 @@
 /* SUPER AYIQ B2B — local preview without Telegram: obviously made-up demo data ("Namuna …", "Misol …",
    phones +998 90 000 00 01 …, example.com links, bloggers @namuna_bloger / @misol_blog / @sinov_vlog) and an in-memory implementation of the SAME API actions as the
-   b2b-bot function (docs/API.md §7), with its validation, visibility rules, status side effects and error codes.
-   Loaded only with ?mock (manager), ?mock=owner, ?mock=empty (and ?mock=pending|none|blocked for the boot screens). */
+   b2b-bot function (docs/API.md §7), with its validation, visibility rules, status side effects and error codes; the visit
+   basket «Savat» as docs/BASKET_CONTRACT.md §3.
+   Loaded only with ?mock (manager), ?mock=owner, ?mock=operator (the same manager with can_plan), ?mock=empty (and
+   ?mock=pending|none|blocked for the boot screens). */
 (function (root) {
   'use strict';
   const MIN = 60000, HOUR = 3600000, DAY = 86400000, TZ = 5 * HOUR;
@@ -159,10 +161,10 @@
 
   function seed(mode, now) {
     const today = dkey(now);
-    const db = { biz: [], mgr: [], act: [], meet: [], deal: [], seq: { biz: 100, act: 1000, meet: 10, deal: 10 } };
+    const db = { biz: [], mgr: [], act: [], meet: [], deal: [], bk: [], seq: { biz: 100, act: 1000, meet: 10, deal: 10, bk: 0 } };
     db.settings = { default_commission_pct: 15, packages: [], digest: { morning: '08:30', evening: '20:00', days: [1, 2, 3, 4, 5, 6], enabled: true }, reminder_minutes: 60, claim_limit: 30, center: { lat: CENTER.lat, lon: CENTER.lon } };
     const mk = (tg_id, name, username, ph, role, status, pct, extra) => Object.assign({
-      tg_id, name, username, phone: ph, role, status, commission_pct: pct, lang: 'uz', last_lat: null, last_lon: null, last_loc_at: null,
+      tg_id, name, username, phone: ph, role, status, commission_pct: pct, can_plan: false, lang: 'uz', last_lat: null, last_lon: null, last_loc_at: null,
       last_seen_at: iso(now - 5 * HOUR), created_at: iso(now - 30 * DAY), approved_at: status === 'faol' ? iso(now - 29 * DAY) : null, approved_by: status === 'faol' && role !== 'owner' ? 1 : null,
     }, extra || {});
     db.mgr.push(mk(1, 'Namuna Rahbar', null, null, 'owner', 'faol', 15, { approved_at: iso(now - 30 * DAY) }));
@@ -221,6 +223,8 @@
       ["Misol O'yin Markazi", 'bolalar', D[0], 0.5, -0.3, -6, 'opening_post', 1, 1, 'yangi', 0, 'exact', 0, 'medium', 'web', 'Namuna savdo markazi yonida', ['coming_soon', 'opening_ceremony', 'has_phone']],
       // first found through a blogger's ad (source instagram, no opening date known; ads below)
       ['Misol Shokolad Uyi', 'shirinlik', D[0], -0.6, 1.2, null, 'unknown', 1, 1, 'yangi', 0, 'street', 0, 'medium', 'instagram', 'Namuna savdo markazi, 1-qavat', []],
+      // a registry row without coordinates (km north/east null): the basket lists it last, «manzil noma'lum»
+      ['Namuna Tikuv Ustaxonasi', 'xizmat', D[1], null, null, 21, 'registry_date', 1, 0, 'yangi', 0, 'city', 0, 'medium', 'registry', 'Namuna bozori orqasida', []],
     ];
     // raw OSM tags and hours as the OSM pipeline writes them (the app must not show them raw)
     const OSM_TAG = { kafe: 'amenity=fast_food', bolalar: 'shop=toys', elektronika: 'shop=mobile_phone', sport: 'leisure=fitness_centre', dorixona: 'amenity=pharmacy', qurilish: 'shop=doityourself', mehmonxona: 'tourism=hotel', xizmat: 'shop=florist' };
@@ -228,7 +232,7 @@
     const kmLat = 1 / 111.0, kmLon = 1 / (111.32 * Math.cos(CENTER.lat * Math.PI / 180));
     rows.forEach((r, i) => {
       const n = i + 1, id = 100 + n;
-      const lat = +(CENTER.lat + r[3] * kmLat).toFixed(5), lon = +(CENTER.lon + r[4] * kmLon).toFixed(5);
+      const lat = r[3] == null ? null : +(CENTER.lat + r[3] * kmLat).toFixed(5), lon = r[4] == null ? null : +(CENTER.lon + r[4] * kmLon).toFixed(5);
       const b = {
         id, name: r[0], category: r[1], subcategory: r[14] === 'osm' ? OSM_TAG[r[1]] || 'shop=yes' : null, address: `Namuna ko'chasi ${n * 3}`, landmark: r[15], district: r[2],
         lat, lon, geo_precision: r[11], phone: r[7] ? `+9989000000${pad2(n)}` : null, phone2: null,
@@ -310,6 +314,25 @@
     claim(MG, 1002, 7 * DAY, 'Misol Menejer');
     act(MG, 1002, 'tashrif', 30 * MIN, { outcome: 'qiziqdi' });
     act(byName('Misol Bolalar Dunyosi'), 1002, 'izoh', DAY, { text: 'Egasi faqat kechqurun 18:00 dan keyin bo‘ladi' });
+
+    // the visit basket (BASKET_CONTRACT §1): the owner put three free businesses into Namuna Menejer's basket this
+    // morning — basket_add assigns a free business to the driver, as business_assign does — one of them without
+    // coordinates; a fourth item (his own Namuna Pitsa) was marked done today
+    const bk = (b, man, ago, note, extra) => db.bk.push(Object.assign({
+      id: ++db.seq.bk, business_id: b.id, manager_id: man, added_by: 1, note: note || null, status: 'kutilmoqda',
+      created_at: iso(now - ago), done_at: null, updated_at: iso(now - ago),
+    }, extra || {}));
+    const put = (b, man, ago, name, note) => {
+      Object.assign(b, { assigned_to: man, assigned_at: iso(now - ago), status: 'rejada' });
+      act(b, man, 'tayinlandi', ago, { meta: { from: null, to: man, from_name: null, to_name: name, via: 'assign' } });
+      act(b, man, 'holat', ago - MIN, { meta: { from: 'yangi', to: 'rejada', via: 'assign' } });
+      bk(b, man, ago, note);
+    };
+    put(byName('Namuna Shirinliklar'), 1001, 3 * HOUR, 'Namuna Menejer', 'Egasi 14:00 dan keyin bo‘ladi, Namuna opani so‘rang');
+    put(byName('Misol Shokolad Uyi'), 1001, 3 * HOUR - 5 * MIN, 'Namuna Menejer', null);
+    put(byName('Namuna Tikuv Ustaxonasi'), 1001, 3 * HOUR - 10 * MIN, 'Namuna Menejer', 'Manzilni telefon orqali aniqlang');
+    const doneAt = Math.max(dstart(today) + MIN, now - 90 * MIN); // still "today" right after midnight
+    bk(P, 1001, 5 * HOUR, null, { status: 'bajarildi', done_at: iso(doneAt), updated_at: iso(doneAt) });
     db.seq.act = aid;
 
     // meetings: Tashkent wall clock helper
@@ -357,6 +380,9 @@
     const viewer = isOwner ? 1 : 1001;
     const me = () => db.mgr.find((m) => m.tg_id === viewer);
     if (opts.lang === 'ru') me().lang = 'ru';
+    if (mode === 'operator') me().can_plan = true;
+    // BASKET_CONTRACT §2: the owner, or a faol manager with the operator right, fills baskets
+    const planner = () => isOwner || (me().status === 'faol' && me().can_plan === true);
     const now = () => Date.now();
     const today = () => dkey(now());
     const mgr = (id) => db.mgr.find((m) => m.tg_id === Number(id));
@@ -393,8 +419,35 @@
       const o = clone(m);
       o.assigned_count = db.biz.filter((b) => b.assigned_to === m.tg_id).length;
       o.open_deals = db.deal.filter((d) => d.manager_id === m.tg_id && OPEN.includes(d.stage)).length;
+      o.can_plan = m.role === 'owner' || m.can_plan === true;
       return o;
     }
+    // ---- the visit basket (BASKET_CONTRACT §3) ----
+    const activeBk = (businessId) => db.bk.find((k) => k.business_id === businessId && k.status === 'kutilmoqda');
+    // a basket item: the business in the list shape of `businesses` (newest 2 ads, distance_m when lat/lon were given)
+    function bkOut(k, c) {
+      const b = bizOut(db.biz.find((x) => x.id === k.business_id), c && c.lat, c && c.lon);
+      b.ads = b.ads.slice(0, 2);
+      return { id: k.id, business_id: k.business_id, manager_id: k.manager_id, note: k.note, added_by: k.added_by, added_by_name: disp(k.added_by), created_at: k.created_at, business: b };
+    }
+    // every faol manager row (owners included) with his active items and the items closed today (Tashkent), by name
+    function driversOut() {
+      return db.mgr.filter((m) => m.status === 'faol').map((m) => ({
+        tg_id: m.tg_id, name: m.name, username: m.username, can_plan: m.role === 'owner' || m.can_plan === true,
+        waiting: db.bk.filter((k) => k.manager_id === m.tg_id && k.status === 'kutilmoqda').length,
+        done_today: db.bk.filter((k) => k.manager_id === m.tg_id && k.status === 'bajarildi' && k.done_at && dkey(Date.parse(k.done_at)) === today()).length,
+      })).sort((a, c) => (disp(a.tg_id) < disp(c.tg_id) ? -1 : disp(a.tg_id) > disp(c.tg_id) ? 1 : 0));
+    }
+    // business detail §3.6: the active item, for a planner and for the item's driver; null for others
+    function basketOf(b) {
+      const k = activeBk(b.id);
+      if (!k || !(planner() || k.manager_id === viewer)) return null;
+      return { id: k.id, manager_id: k.manager_id, manager_name: disp(k.manager_id), note: k.note, created_at: k.created_at, added_by_name: disp(k.added_by) };
+    }
+    const closeBk = (k) => { k.status = 'bajarildi'; k.done_at = iso(now()); k.updated_at = k.done_at; };
+    // API §15.5: the business leaves its driver (assigned elsewhere, released, closed) → its open item is removed,
+    // unless it already waits in the new assignee's basket
+    const dropBk = (x, keep) => { const k = activeBk(x.id); if (k && k.manager_id !== keep) { k.status = 'olib_tashlandi'; k.updated_at = iso(now()); } };
     function addAct(b, kind, extra) {
       const row = Object.assign({ id: ++db.seq.act, business_id: b.id, manager_id: viewer, kind, outcome: null, text: null, lat: null, lon: null, meta: {}, created_at: iso(now()) }, extra || {});
       db.act.push(row);
@@ -523,7 +576,7 @@
         const scopeM = db.meet.filter(visOwn), scopeD = db.deal.filter(visOwn);
         const vis = db.biz.filter((b) => visBiz(b) && b.status !== 'yopiq');
         const tally = (key) => { const c = {}; vis.forEach((b) => { if (b[key] != null) c[b[key]] = (c[b[key]] || 0) + 1; }); return Object.keys(c).map((k) => [k, c[k]]).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)); };
-        const out = mgrOut(m); out.role = isOwner ? 'owner' : 'manager';
+        const out = mgrOut(m); out.role = isOwner ? 'owner' : 'manager'; out.can_plan = planner();
         const s = db.settings;
         return {
           me: out,
@@ -533,6 +586,7 @@
             meetings_today: meetingCounts(scopeM).today, needs_result: meetingCounts(scopeM).needs_result,
             open_deals: scopeD.filter((d) => OPEN.includes(d.stage)).length,
             pending_managers: isOwner ? db.mgr.filter((x) => x.status === 'kutilmoqda').length : 0,
+            basket: db.bk.filter((k) => k.manager_id === viewer && k.status === 'kutilmoqda').length,
           },
           facets: { districts: tally('district').map((x) => ({ name: x[0], count: x[1] })), categories: tally('category').map((x) => ({ code: x[0], count: x[1] })) },
           server_time: iso(now()), today: today(),
@@ -565,11 +619,14 @@
       business(b) {
         const x = getBiz(int(b.id, 'id', 1, 9e15));
         const c = coords(b, false);
+        const bo = bizOut(x, c && c.lat, c && c.lon), bk = basketOf(x);
+        bo.basket = bk; // API §15.5: the same BasketRef at the top level and inside the detail's business
         return {
-          business: bizOut(x, c && c.lat, c && c.lon),
+          business: bo,
           activity: db.act.filter((r) => r.business_id === x.id).sort((p, q) => Date.parse(q.created_at) - Date.parse(p.created_at) || q.id - p.id).slice(0, 100).map(actFor),
           meetings: db.meet.filter((m) => m.business_id === x.id && visOwn(m)).sort((p, q) => Date.parse(q.starts_at) - Date.parse(p.starts_at)).slice(0, 50).map(meetOut),
           deals: db.deal.filter((d) => d.business_id === x.id && visOwn(d)).sort((p, q) => Date.parse(q.created_at) - Date.parse(p.created_at)).map(dealOut),
+          basket: bk,
         };
       },
       business_add(b) {
@@ -650,6 +707,7 @@
         const x = held(getBiz(b.id));
         if (b.status === 'mijoz' && !isOwner) fail(403, 'forbidden');
         setStatus(x, b.status, 'manual', txt(b.note, 'note', 1000));
+        if (b.status === 'yopiq') dropBk(x);
         return { business: bizOut(x) };
       },
       business_claim(b) {
@@ -670,6 +728,7 @@
         if (x.assigned_to == null) return { already: true, business: bizOut(x) };
         if (!isOwner && x.assigned_to !== viewer) fail(403, 'not_yours');
         assign(x, null, 'release');
+        dropBk(x);
         return { already: false, business: bizOut(x) };
       },
       business_assign(b) {
@@ -678,6 +737,7 @@
         const to = b.manager_id == null ? null : faolManager(b.manager_id, 'manager_id').tg_id;
         if (x.assigned_to === to) return { already: true, business: bizOut(x) };
         assign(x, to, 'assign');
+        dropBk(x, to);
         return { already: false, business: bizOut(x) };
       },
       activity_add(b) {
@@ -694,6 +754,7 @@
         touch(x);
         if (b.kind !== 'izoh' && ['yangi', 'rejada'].includes(x.status)) setStatus(x, 'boglanildi', 'activity');
         if (b.kind === 'tashrif' && c) { const m = me(); m.last_lat = c.lat; m.last_lon = c.lon; m.last_loc_at = iso(now()); }
+        if (b.kind === 'tashrif') { const k = activeBk(x.id); if (k) closeBk(k); } // a visit closes the basket item (§3.5)
         return { activity: Object.assign(clone(row), { manager_name: disp(row.manager_id) }), business: bizOut(x) };
       },
       meetings(b) {
@@ -912,12 +973,14 @@
           if (!Number.isFinite(p) || p < 0 || p > 50 || Math.round(p * 100) !== p * 100) bad('commission_pct');
         }
         const name = b.name === undefined ? undefined : txt(b.name, 'name', 80);
+        if (b.can_plan != null && typeof b.can_plan !== 'boolean') bad('can_plan'); // the operator right (BASKET_CONTRACT §2)
         const m = mgr(id);
         if (!m) fail(404, 'not_found');
         const changed = !!b.status && b.status !== m.status;
         if (changed && m.role === 'owner') fail(409, 'is_owner'); // checked before anything is written (the mock has no stale owners)
         if (name !== undefined) m.name = name;
         if (b.commission_pct != null) m.commission_pct = Number(b.commission_pct);
+        if (b.can_plan != null) m.can_plan = b.can_plan;
         if (changed) {
           if (b.status === 'faol') { m.approved_at = iso(now()); m.approved_by = viewer; }
           m.status = b.status;
@@ -963,6 +1026,63 @@
         if (b.center !== undefined) { const c = b.center && coords(b.center, true); if (!c) bad('center'); next.center = c; }
         db.settings = next;
         return { settings: settingsOut() };
+      },
+
+      // ---- the visit basket (BASKET_CONTRACT §3) ----
+      basket(b) {
+        const c = coords(b, false);
+        let mid = viewer; // a non-planner's manager_id is ignored: his own items
+        if (planner()) {
+          if (b.manager_id == null) return { manager_id: null, items: [], drivers: driversOut() };
+          mid = int(b.manager_id, 'manager_id', 1, 9e15);
+        }
+        const asc = (p, q) => Date.parse(p.created_at) - Date.parse(q.created_at) || p.id - q.id;
+        // a non-planner never sees an item whose business went to a colleague after it was added (API §15.1)
+        const seen = (k) => { const x = db.biz.find((y) => y.id === k.business_id); return !!x && (planner() || [null, viewer].includes(x.assigned_to)); };
+        const items = db.bk.filter((k) => k.manager_id === mid && k.status === 'kutilmoqda' && seen(k)).map((k) => bkOut(k, c))
+          .sort((p, q) => (c ? ((p.business.distance_m == null) - (q.business.distance_m == null)) || ((p.business.distance_m || 0) - (q.business.distance_m || 0)) : 0) || asc(p, q))
+          .slice(0, 200);
+        const out = { manager_id: mid, items };
+        if (planner()) out.drivers = driversOut();
+        return out;
+      },
+      basket_add(b) {
+        if (!planner()) fail(403, 'forbidden');
+        const to = faolManager(b.manager_id == null ? null : int(b.manager_id, 'manager_id', 1, 9e15), 'manager_id').tg_id;
+        if (!Array.isArray(b.business_ids) || b.business_ids.length < 1 || b.business_ids.length > 50) bad('business_ids');
+        const ids = [...new Set(b.business_ids.map((v) => int(v, 'business_ids', 1, 9e15)))]; // duplicates dropped (API §15.2)
+        const note = txt(b.note, 'note', 300);
+        let added = 0, moved = 0;
+        const results = ids.map((id) => {
+          const x = db.biz.find((y) => y.id === id);
+          if (!x) return { business_id: id, result: 'not_found' };
+          if (x.status === 'yopiq') return { business_id: id, result: 'closed' };
+          if (x.assigned_to != null && x.assigned_to !== to && !isOwner) return { business_id: id, result: 'assigned_other' };
+          if (x.assigned_to !== to) assign(x, to, 'assign'); // free → claimed for him; the owner re-assigns another's
+          const k = activeBk(x.id);
+          if (k && k.manager_id === to) return { business_id: id, result: 'already' };
+          if (k) { k.manager_id = to; k.updated_at = iso(now()); moved++; return { business_id: id, result: 'moved' }; }
+          db.bk.push({ id: ++db.seq.bk, business_id: x.id, manager_id: to, added_by: viewer, note, status: 'kutilmoqda', created_at: iso(now()), done_at: null, updated_at: iso(now()) });
+          added++;
+          return { business_id: id, result: 'added' };
+        });
+        // (the function also sends the driver ONE Telegram message when added + moved > 0 and he is not the caller)
+        return { added, moved, results };
+      },
+      basket_remove(b) {
+        if (!planner()) fail(403, 'forbidden');
+        const k = db.bk.find((x) => x.id === int(b.id, 'id', 1, 9e15));
+        if (!k || k.status !== 'kutilmoqda') return { removed: false, already: true };
+        k.status = 'olib_tashlandi'; k.updated_at = iso(now()); // the business stays assigned
+        return { removed: true, already: false };
+      },
+      basket_done(b) {
+        const k = db.bk.find((x) => x.id === int(b.id, 'id', 1, 9e15));
+        if (!k) fail(404, 'not_found');
+        if (k.manager_id !== viewer && !planner()) fail(403, 'not_yours');
+        if (k.status !== 'kutilmoqda') return { done: false, already: true };
+        closeBk(k);
+        return { done: true, already: false };
       },
     };
 
