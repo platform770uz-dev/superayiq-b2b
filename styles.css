@@ -358,3 +358,40 @@ select.in{appearance:none;-webkit-appearance:none;background-image:linear-gradie
   .adb svg{display:none} /* room for the blogger's name; the strip itself still opens the post */
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* ---------- wide screens: the PC view (2026-12-10; the owner opens the app inside the CRM, section «Приложение B2B») ----------
+   From 680 px the tabs move to the top, cards line up in columns and sheets open as centred windows: inside the CRM on a
+   1024 px laptop the app gets ~720 px. Phones in portrait (Telegram, up to ~480 px) never reach this width, so the layout
+   above stays theirs. Only CSS: app.js is the same for both. */
+@media (min-width:680px){
+  :root{--tabh:56px}
+  .app{max-width:1240px;padding:calc(var(--tabh) + 16px) 24px 36px}
+  .tabs{top:0;bottom:auto;border-top:0;border-bottom:.5px solid var(--line);padding:0 clamp(12px,3vw,24px)}
+  .tabs>div{display:flex;gap:2px;max-width:1192px;overflow-x:auto;scrollbar-width:none}
+  .tabs>div::-webkit-scrollbar{display:none}
+  .tabs button{flex:none;flex-direction:row;gap:8px;min-height:var(--tabh);padding:0 clamp(10px,2vw,16px);font-size:14px;box-shadow:inset 0 -2px 0 transparent}
+  .tabs button:hover{color:var(--ink)}
+  .tabs button.on{box-shadow:inset 0 -2px 0 var(--coral)}
+  .tabs button i{position:static;margin-left:2px}
+  .offline{position:fixed;top:var(--tabh);left:0;right:0}
+  .stick{top:var(--tabh);margin:0 -24px;padding:8px 24px;border-bottom-color:var(--line)}
+  .offline:not([hidden])~.app .stick{top:calc(var(--tabh) + 31px)}
+  .search{max-width:760px}
+  .chips{flex-wrap:wrap;overflow:visible;margin:0;padding:8px 0 0}
+  .stagebar{flex-wrap:wrap;overflow:visible;margin:0;padding:0}
+  .cards,#mList,#dList{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;align-items:stretch}
+  .cards>:not(.bc):not(.skc),#mList>:not(.mc):not(.skc),#dList>:not(.dc):not(.skc){grid-column:1/-1}
+  .bc-act,.mc-act{margin-top:auto}
+  .bc:hover,.mc:hover,.dc:hover{border-color:var(--line2)}
+  .seg{max-width:560px}
+  #mMgr .in,#dMgr .in{max-width:360px}
+  #v-prof>.vstack{max-width:860px;margin:0 auto}
+  #v-prof .tiles.t3{grid-template-columns:repeat(6,1fr)}
+  .toast{bottom:24px}
+  .mapwrap{top:var(--tabh);bottom:0}
+  .offline:not([hidden])~.app .mapwrap{top:calc(var(--tabh) + 31px)}
+  .map-top{max-width:900px}
+  .ov{align-items:center;padding:24px}
+  .sheet{max-width:600px;max-height:calc(100vh - 48px);border-radius:22px}
+  .grab{display:none}
+}
