@@ -97,6 +97,7 @@
     search_clear: ['Qidiruvni tozalash', 'Очистить поиск'],
     chip_fresh: ['Yangi ochilganlar', 'Недавно открытые'],
     chip_ads: ['Reklama berganlar', 'Рекламировались'],
+    chip_found: ['Yangi topilganlar', 'Свежие бизнесы'],
     chip_mine: ['Menikilar', 'Мои'],
     chip_phone: ['Telefoni bor', 'Есть телефон'],
     filters: ['Filtr', 'Фильтр'],
@@ -619,6 +620,7 @@
       opening_ceremony: ['Ochilish marosimi', 'Церемония открытия'],
       coming_soon: ['Tez orada ochiladi', 'Скоро откроется'],
       blogger_ad: ['Blogerda reklama bergan', 'Рекламировался у блогеров'],
+      fresh_find: ['Yangi topilgan biznes', 'Свежий бизнес'],
     },
     // kind of a blogger ad (Business ads[].kind)
     adkind: {

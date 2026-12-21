@@ -68,7 +68,7 @@
     prof: { period: 'today', stats: null, loading: false },
     mgrs: null, pendingCall: null, callLog: null, lastRefresh: 0,
   };
-  function blankFilters() { return { q: '', category: [], district: [], status: [], fresh_days: null, ad_days: null, mine: false, free: false, assigned_to: null, has_phone: false, sort: 'priority' }; }
+  function blankFilters() { return { q: '', category: [], district: [], status: [], fresh_days: null, ad_days: null, signal: null, mine: false, free: false, assigned_to: null, has_phone: false, sort: 'priority' }; }
   const isOwner = () => !!(S.me && S.me.role === 'owner');
   let M = null; // the mock API
 
@@ -161,6 +161,9 @@
   }
   // Blogger ads (API §6 Ad): the same 30-day rule as the server's priority order and the 📣 chip (ad_last_at >= today - 30)
   const AD_DAYS = 30;
+  // «Свежие бизнесы»: businesses found in an Instagram search of local blogger ads carry this signal.
+  // The chip filters on the client: it loads every business advertised within FOUND_AD_DAYS and keeps the marked ones.
+  const FOUND_SIGNAL = 'fresh_find', FOUND_AD_DAYS = 365, FOUND_MAX = 600;
   const adFresh = (b) => !!(b && b.ad_last_at) && ageDays(b.ad_last_at) <= AD_DAYS;
   const adsOf = (b) => (Array.isArray(b && b.ads) ? b.ads : []).filter((a) => a && typeof a === 'object');
   // "25-noy" / "25 ноя" from a YYYY-MM-DD key (the badge); the sheet uses fmtDateKey
@@ -593,6 +596,7 @@
     const f = S.f;
     return `${withSort ? `<button type="button" class="chip sort" data-q="sort">${ic('sort', 16)} ${esc(lbl('sort', f.sort))}</button>` : ''}
       <button type="button" class="chip ${f.ad_days ? 'on' : ''}" data-q="ads">📣 ${esc(tr('chip_ads'))}</button>
+      <button type="button" class="chip ${f.signal ? 'on' : ''}" data-q="found">🆕 ${esc(tr('chip_found'))}</button>
       <button type="button" class="chip ${f.fresh_days ? 'on' : ''}" data-q="fresh">🔥 ${esc(tr('chip_fresh'))}</button>
       <button type="button" class="chip ${f.mine ? 'on' : ''}" data-q="mine">${esc(tr('chip_mine'))}${S.counts && S.counts.my_businesses ? ` <span class="n">${S.counts.my_businesses}</span>` : ''}</button>
       <button type="button" class="chip ${f.has_phone ? 'on' : ''}" data-q="phone">${ic('phone', 15)} ${esc(tr('chip_phone'))}</button>`;
@@ -602,12 +606,14 @@
     if (kind === 'sort') { openSort(); return; }
     if (kind === 'fresh') f.fresh_days = f.fresh_days ? null : 90;
     if (kind === 'ads') f.ad_days = f.ad_days ? null : AD_DAYS;
+    if (kind === 'found') f.signal = f.signal ? null : FOUND_SIGNAL;
     if (kind === 'mine') { f.mine = !f.mine; if (f.mine) f.free = false; }
     if (kind === 'phone') f.has_phone = !f.has_phone;
     haptic('select');
     filtersChanged();
   }
   function filtersChanged() {
+    S.foundIds = null;
     S.list.dirty = true; MAP.dirty = true;
     if (S.tab === 'biz') { renderBizChrome(); loadList(true); }
     if (S.tab === 'map') { renderMapChrome(); loadMapPoints(); }
@@ -678,6 +684,7 @@
     if (f.status.length) b.status = f.status.slice();
     if (f.fresh_days) b.fresh_days = f.fresh_days;
     if (f.ad_days) b.ad_days = f.ad_days;
+    else if (f.signal) b.ad_days = FOUND_AD_DAYS;
     if (f.mine) b.mine = true;
     if (f.free) b.free = true;
     if (isOwner() && f.assigned_to) b.assigned_to = f.assigned_to;
@@ -689,7 +696,30 @@
     }
     return b;
   }
-  const isFiltered = () => !!(S.f.q || activeFilterCount() || S.f.fresh_days || S.f.ad_days || S.f.mine || S.f.has_phone);
+  const isFiltered = () => !!(S.f.q || activeFilterCount() || S.f.fresh_days || S.f.ad_days || S.f.signal || S.f.mine || S.f.has_phone);
+  // all businesses of the current filters that carry S.f.signal (pages of 100 until done or FOUND_MAX)
+  async function fetchFound() {
+    const out = [], seen = new Set();
+    for (let offset = 0; offset < FOUND_MAX; offset += 100) {
+      const r = await api('businesses', Object.assign(filterBody(false), { limit: 100, offset }));
+      r.items.forEach((x) => { if (!seen.has(x.id)) { seen.add(x.id); if ((x.signals || []).includes(S.f.signal)) out.push(x); } });
+      if (r.items.length < 100 || offset + 100 >= r.total) break;
+    }
+    return out;
+  }
+  async function loadFound(L, seq) {
+    try {
+      const items = await fetchFound();
+      if (seq !== L.seq) return;
+      L.items = items; L.total = items.length; L.done = true; L.near = '';
+      S.foundIds = new Set(items.map((x) => x.id));
+    } catch (e) {
+      if (seq !== L.seq) return;
+      L.err = e;
+    } finally {
+      if (seq === L.seq) { L.loading = false; renderListPart(); }
+    }
+  }
   async function loadList(reset) {
     const L = S.list;
     if (reset) { L.seq++; L.items = []; L.total = 0; L.done = false; L.err = null; L.cachedAt = 0; L.loading = false; L.at = null; }
@@ -697,6 +727,7 @@
     const seq = L.seq;
     L.loading = true; L.dirty = false;
     renderListPart();
+    if (S.f.signal) { await loadFound(L, seq); return; }
     const body = Object.assign(filterBody(false), { limit: PAGE, offset: L.items.length });
     // later pages keep the point of page 1: a new GPS fix in between would reshuffle the "near" order
     if (body.offset > 0 && L.at) { if (L.at.lat == null) { delete body.lat; delete body.lon; } else { body.lat = L.at.lat; body.lon = L.at.lon; } }
@@ -1556,6 +1587,11 @@
     try {
       const r = await api('map_points', filterBody(true));
       if (seq !== MAP.seq) return;
+      if (S.f.signal) {
+        if (!S.foundIds) S.foundIds = new Set((await fetchFound()).map((x) => x.id));
+        if (seq !== MAP.seq) return;
+        r.points = r.points.filter((pt) => S.foundIds.has(pt.id)); r.total = r.points.length; r.capped = false;
+      }
       MAP.pts = r.points; MAP.last = r;
       drawPoints(r.points);
       mapMsg(r.points.length ? '' : tr('map_none'));
